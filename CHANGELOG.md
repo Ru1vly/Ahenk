@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sync data received from peers was never merged, and sync requests were
   never answered.
 - With relays disabled the relay client panicked on first poll.
+- The queue behind `drain_remote_changes` is capped at 10,000 entries, so a
+  long-running daemon that never drains it no longer grows without bound.
 - `ahenk-cli start --daemon` forked a running async runtime; it now starts a
   detached copy of itself.
 - Migrations run inside a savepoint, so a failed migration leaves no
