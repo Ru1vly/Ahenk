@@ -129,7 +129,8 @@ ahenk-cli start --port 9000
 
 #### `ahenk-cli stop`
 
-Stop the running daemon.
+Stop the running daemon. The daemon is asked to stop cleanly over its
+control socket first; if it does not answer, it is sent a signal.
 
 ```bash
 ahenk-cli stop
@@ -152,7 +153,10 @@ ahenk-cli restart --daemon
 
 #### `ahenk-cli status`
 
-Show daemon status and synchronization information.
+Show daemon status and synchronization information. While the daemon runs,
+this includes live data from it: its peer id, listen addresses, how many
+paired devices are connected, when data last arrived and how many local
+changes are waiting. With `--json` the live data is under `sync`.
 
 **Options:**
 - `--watch, -w` - Watch mode (continuous monitoring)
@@ -179,20 +183,19 @@ ahenk-cli status --json
 
 #### `ahenk-cli sync`
 
-Trigger a synchronization now.
-
-**Options:**
-- `--force, -f` - Force full synchronization
-
-**Examples:**
+Ask the running daemon to pull from every connected paired device now,
+instead of waiting for the next heartbeat. Tells you how many devices it
+asked, or that none is connected.
 
 ```bash
-# Trigger sync
 ahenk-cli sync
-
-# Force full sync
-ahenk-cli sync --force
 ```
+
+The CLI talks to the daemon through a Unix socket, `~/.nexus/daemon.sock`
+(owner-only; connections from other users are refused). It answers one JSON
+request per line, `{"command":"status"}`, `{"command":"sync"}` or
+`{"command":"shutdown"}`, so scripts can use it directly. On Windows the
+daemon has no control socket yet.
 
 ### Peer Management
 

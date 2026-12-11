@@ -344,3 +344,89 @@ async fn removed_device_can_no_longer_sync() {
     assert!(a.get_connected_peers().is_empty());
     assert_eq!(title(&phone, "after-removal"), None);
 }
+
+/// Keep `b` answering until `done` holds or `timeout` passes.
+async fn drive_one(b: &mut SyncManager, timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::select! {
+            _ = b.process_event() => {}
+            _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+    }
+    true
+}
+
+#[tokio::test]
+async fn a_running_manager_is_controlled_through_its_handle() {
+    let laptop = new_user("alice");
+    let phone = pair_new_device(&laptop);
+
+    // The laptop never pulls on its own during the test.
+    let mut a = SyncManager::new(
+        laptop.key.clone(),
+        laptop.user_id,
+        laptop.device_id,
+        laptop.db.clone(),
+        P2PConfig {
+            heartbeat_interval: Duration::from_secs(3600),
+            ..config()
+        },
+    )
+    .unwrap();
+    let mut b = manager(&phone);
+    let addr = listen(&mut a, &mut b).await;
+    let handle = a.handle();
+
+    let driver = async {
+        b.dial(addr).unwrap();
+        let mut connected = false;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !connected && Instant::now() < deadline {
+            tokio::select! {
+                _ = b.process_event() => {}
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                    let status = handle.status().await.unwrap();
+                    connected = status.connected_peers.len() == 1;
+                }
+            }
+        }
+        assert!(connected, "phone did not connect");
+
+        let status = handle.status().await.unwrap();
+        assert_eq!(status.device_id, laptop.device_id);
+        assert_eq!(
+            status.connected_peers,
+            vec![PeerId::from(phone.key.public()).to_string()]
+        );
+        assert!(!status.listen_addrs.is_empty());
+
+        // A change made on the phone after connecting reaches the laptop
+        // only because of the explicit sync request.
+        write(&phone, "late", "made after connecting");
+        assert!(
+            !drive_one(&mut b, Duration::from_millis(500), || title(
+                &laptop, "late"
+            )
+            .is_some())
+            .await
+        );
+        assert_eq!(handle.sync_now().await.unwrap(), 1);
+        assert!(
+            drive_one(&mut b, Duration::from_secs(10), || title(&laptop, "late")
+                .is_some())
+            .await,
+            "sync request did not pull the change"
+        );
+
+        handle.shutdown().await.unwrap();
+    };
+
+    let (ran, ()) = tokio::join!(a.run(), driver);
+    assert!(ran.is_ok());
+    // Once the manager has stopped, the handle says so instead of waiting.
+    assert!(handle.status().await.is_err());
+}

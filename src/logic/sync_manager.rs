@@ -28,7 +28,76 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 #[cfg(feature = "tauri-api")]
 use tauri::{AppHandle, Emitter};
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
+
+/// A snapshot of what a running [`SyncManager`] is doing.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SyncStatus {
+    /// This device's libp2p peer id
+    pub peer_id: String,
+    /// User this manager syncs for
+    pub user_id: Uuid,
+    /// This device's id
+    pub device_id: Uuid,
+    /// Addresses the manager listens on
+    pub listen_addrs: Vec<String>,
+    /// Trusted devices that are connected right now
+    pub connected_peers: Vec<String>,
+    /// Whether the device is set to sync actively
+    pub is_online: bool,
+    /// Whether at least one trusted device is connected
+    pub is_syncing: bool,
+    /// When data was last received from a peer
+    pub last_sync_time: Option<DateTime<Utc>>,
+    /// Local changes waiting for a peer
+    pub pending_changes: usize,
+}
+
+enum Command {
+    SyncNow(oneshot::Sender<usize>),
+    Status(oneshot::Sender<SyncStatus>),
+    Shutdown,
+}
+
+/// Controls a [`SyncManager`] while its [`SyncManager::run`] loop owns it,
+/// for example from another task or a local control socket. Cheap to clone.
+#[derive(Clone)]
+pub struct SyncHandle {
+    tx: mpsc::Sender<Command>,
+}
+
+impl SyncHandle {
+    async fn ask<T>(&self, make: impl FnOnce(oneshot::Sender<T>) -> Command) -> Result<T, String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(make(reply))
+            .await
+            .map_err(|_| "The sync manager is not running".to_string())?;
+        rx.await
+            .map_err(|_| "The sync manager stopped before answering".to_string())
+    }
+
+    /// Pull from every connected trusted device now. Returns how many
+    /// devices were asked.
+    pub async fn sync_now(&self) -> Result<usize, String> {
+        self.ask(Command::SyncNow).await
+    }
+
+    /// Current status of the manager.
+    pub async fn status(&self) -> Result<SyncStatus, String> {
+        self.ask(Command::Status).await
+    }
+
+    /// Make [`SyncManager::run`] return. After that, requests through any
+    /// handle of this manager fail.
+    pub async fn shutdown(&self) -> Result<(), String> {
+        self.tx
+            .send(Command::Shutdown)
+            .await
+            .map_err(|_| "The sync manager is not running".to_string())
+    }
+}
 
 /// Most remote changes kept for [`SyncManager::drain_remote_changes`].
 pub const MAX_QUEUED_REMOTE_CHANGES: usize = 10_000;
@@ -74,6 +143,10 @@ pub struct SyncManager {
     remote_changes: VecDeque<OplogEntry>,
     /// Is the device currently online
     is_online: bool,
+    /// Commands from [`SyncHandle`]s
+    commands: mpsc::Receiver<Command>,
+    /// Kept so [`SyncManager::handle`] can hand out senders
+    command_tx: mpsc::Sender<Command>,
 }
 
 impl SyncManager {
@@ -127,6 +200,7 @@ impl SyncManager {
         let heartbeat_interval = config.heartbeat_interval;
         let max_message_size = config.max_message_size;
         let swarm = create_swarm(keypair, config)?;
+        let (command_tx, commands) = mpsc::channel(32);
 
         Ok(Self {
             swarm,
@@ -145,7 +219,33 @@ impl SyncManager {
             pending_changes: VecDeque::new(),
             remote_changes: VecDeque::new(),
             is_online: true,
+            commands,
+            command_tx,
         })
+    }
+
+    /// A handle to control this manager while [`SyncManager::run`] owns it.
+    pub fn handle(&self) -> SyncHandle {
+        SyncHandle {
+            tx: self.command_tx.clone(),
+        }
+    }
+
+    /// A snapshot of the manager's state.
+    pub fn status(&self) -> SyncStatus {
+        let mut connected_peers = self.get_connected_peers();
+        connected_peers.sort();
+        SyncStatus {
+            peer_id: self.local_peer_id().to_string(),
+            user_id: self.user_id,
+            device_id: self.device_id,
+            listen_addrs: self.listeners().iter().map(|a| a.to_string()).collect(),
+            connected_peers,
+            is_online: self.is_online,
+            is_syncing: self.is_syncing,
+            last_sync_time: self.last_sync_time,
+            pending_changes: self.pending_changes.len(),
+        }
     }
 
     /// This device's libp2p peer id (derived from its keypair)
@@ -373,7 +473,8 @@ impl SyncManager {
         Ok(())
     }
 
-    /// Run the event loop indefinitely, pulling from peers every heartbeat
+    /// Run the event loop, pulling from peers every heartbeat, until a
+    /// [`SyncHandle::shutdown`] arrives.
     pub async fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let mut heartbeat = tokio::time::interval(self.heartbeat_interval);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -385,6 +486,26 @@ impl SyncManager {
                         log::warn!("Periodic sync failed: {}", e);
                     }
                 }
+                Some(command) = self.commands.recv() => match command {
+                    Command::SyncNow(reply) => {
+                        let peers = if self.is_online { self.connected_peers.len() } else { 0 };
+                        if let Err(e) = self.request_sync() {
+                            log::warn!("Requested sync failed: {}", e);
+                        }
+                        let _ = reply.send(peers);
+                    }
+                    Command::Status(reply) => {
+                        let _ = reply.send(self.status());
+                    }
+                    Command::Shutdown => {
+                        // Later requests fail instead of waiting forever.
+                        self.commands.close();
+                        while let Ok(command) = self.commands.try_recv() {
+                            drop(command);
+                        }
+                        return Ok(());
+                    }
+                },
             }
         }
     }

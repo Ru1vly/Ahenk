@@ -121,6 +121,11 @@ impl Config {
         Self::nexus_dir().join("device.key")
     }
 
+    /// Path of the daemon's local control socket
+    pub fn control_socket_path() -> PathBuf {
+        Self::nexus_dir().join("daemon.sock")
+    }
+
     /// Get the PID file path
     pub fn pid_file() -> PathBuf {
         Self::nexus_dir().join("nexus.pid")

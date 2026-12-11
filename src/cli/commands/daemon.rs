@@ -1,4 +1,5 @@
 use crate::cli::config::Config;
+use crate::cli::control::{self, ControlRequest, ControlResponse};
 use crate::cli::daemon as daemon_utils;
 use crate::cli::errors::{CliError, CliResult};
 use crate::cli::output;
@@ -128,20 +129,51 @@ async fn run_sync_loop(port: u16, config: &Config) -> CliResult<()> {
             .map_err(|e| CliError::SyncError(format!("Failed to connect to network: {}", e)))?;
     }
 
+    // Local control socket for `ahenk-cli status` and `ahenk-cli sync`
+    #[cfg(unix)]
+    let socket = {
+        let path = Config::control_socket_path();
+        let listener = control::bind(&path).await?;
+        let handle = sync_manager.handle();
+        let serve_path = path.clone();
+        tokio::spawn(async move { control::serve(listener, &serve_path, handle).await });
+        path
+    };
+
     log::info!("Sync manager initialized and running");
 
     // Main event loop: handles network events and pulls from paired devices
-    // every heartbeat.
-    sync_manager
+    // every heartbeat, until a shutdown request arrives.
+    let result = sync_manager
         .run()
         .await
-        .map_err(|e| CliError::SyncError(e.to_string()))
+        .map_err(|e| CliError::SyncError(e.to_string()));
+
+    #[cfg(unix)]
+    let _ = std::fs::remove_file(&socket);
+    daemon_utils::remove_pid_file(&Config::pid_file()).ok();
+    result
 }
 
 pub async fn stop(_config: &Config) -> CliResult<()> {
     let pid_file = Config::pid_file();
 
     output::step("Stopping daemon");
+
+    // Ask the daemon to stop cleanly; fall back to a signal.
+    let asked = matches!(
+        control::request(&Config::control_socket_path(), &ControlRequest::Shutdown).await,
+        Ok(ControlResponse::ShuttingDown)
+    );
+    if asked {
+        for _ in 0..50 {
+            if !daemon_utils::is_running(&pid_file) {
+                output::success("Daemon stopped");
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 
     daemon_utils::stop_daemon(&pid_file)?;
 
@@ -175,7 +207,7 @@ pub async fn status(watch: bool, interval: u64, json: bool, config: &Config) -> 
     if watch {
         // Watch mode - continuous monitoring
         loop {
-            print_status(json, config, &pid_file)?;
+            print_status(json, config, &pid_file).await?;
 
             if !json {
                 // Clear screen on next iteration
@@ -186,14 +218,27 @@ pub async fn status(watch: bool, interval: u64, json: bool, config: &Config) -> 
         }
     } else {
         // Single status check
-        print_status(json, config, &pid_file)?;
+        print_status(json, config, &pid_file).await?;
     }
 
     Ok(())
 }
 
-fn print_status(json: bool, config: &Config, pid_file: &std::path::Path) -> CliResult<()> {
+/// Live status from the running daemon, if it answers.
+async fn live_status() -> Option<crate::logic::sync_manager::SyncStatus> {
+    match control::request(&Config::control_socket_path(), &ControlRequest::Status).await {
+        Ok(ControlResponse::Status { status }) => Some(status),
+        _ => None,
+    }
+}
+
+async fn print_status(json: bool, config: &Config, pid_file: &std::path::Path) -> CliResult<()> {
     let is_running = daemon_utils::is_running(pid_file);
+    let live = if is_running {
+        live_status().await
+    } else {
+        None
+    };
 
     if json {
         let status = serde_json::json!({
@@ -202,6 +247,7 @@ fn print_status(json: bool, config: &Config, pid_file: &std::path::Path) -> CliR
             "uptime_seconds": if is_running { daemon_utils::get_uptime(pid_file).ok() } else { None },
             "database": config.db_path(),
             "sync_enabled": config.sync.enabled,
+            "sync": live,
         });
         output::json(&status);
     } else {
@@ -222,19 +268,40 @@ fn print_status(json: bool, config: &Config, pid_file: &std::path::Path) -> CliR
             "N/A".to_string()
         };
 
-        output::print_box(
-            "Nexus Sync Status",
-            vec![
-                ("Status", status_text),
-                ("PID", &pid_text),
-                ("Uptime", &uptime_text),
-                ("Database", &config.db_path()),
-                (
-                    "Sync Enabled",
-                    if config.sync.enabled { "Yes" } else { "No" },
-                ),
-            ],
-        );
+        let db_path = config.db_path();
+        let mut rows = vec![
+            ("Status", status_text.to_string()),
+            ("PID", pid_text),
+            ("Uptime", uptime_text),
+            ("Database", db_path),
+            (
+                "Sync Enabled",
+                if config.sync.enabled { "Yes" } else { "No" }.to_string(),
+            ),
+        ];
+        if let Some(live) = &live {
+            rows.push(("Peer ID", live.peer_id.clone()));
+            rows.push(("Listening", live.listen_addrs.join(", ")));
+            rows.push((
+                "Paired devices online",
+                live.connected_peers.len().to_string(),
+            ));
+            rows.push((
+                "Last sync",
+                live.last_sync_time
+                    .map(|t| {
+                        t.with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d %H:%M:%S")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| "Never".to_string()),
+            ));
+            rows.push(("Pending changes", live.pending_changes.to_string()));
+        } else if is_running {
+            rows.push(("Live status", "Daemon did not answer".to_string()));
+        }
+        let rows: Vec<(&str, &str)> = rows.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        output::print_box("Nexus Sync Status", rows);
     }
 
     Ok(())
