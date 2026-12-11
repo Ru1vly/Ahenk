@@ -261,26 +261,34 @@ ahenk-cli device list --json
 
 #### `ahenk-cli device pair`
 
-Generate a QR code for pairing a new device.
+Show a pairing code (as a QR code and as text) and wait for a new device to
+use it. The command listens on its own free port, so it works while the sync
+daemon is running. The code works once and expires after 5 minutes.
 
 **Options:**
-- `--device-type <TYPE>` - Device type (default: mobile)
-- `--name <NAME>` - Device name
+- `--address <MULTIADDR>` - Address to put in the code, for example
+  `/ip4/192.168.1.20/tcp/0` with the real port. By default the first LAN
+  address of this machine is used.
+- `--timeout <SECONDS>` - How long to wait (default: 300)
 
 ```bash
-# Generate pairing QR for mobile
 ahenk-cli device pair
-
-# Generate for specific device type
-ahenk-cli device pair --device-type tablet --name "iPad Pro"
 ```
 
 #### `ahenk-cli device authorize <CODE>`
 
-Authorize a device using a pairing code.
+Join the account on this device with a code shown by `device pair` on
+another device. Pass `-` to read the code from standard input. The device
+connects to the other device, proves it holds its own key, stores the other
+device as trusted and saves the account and its new device id in the config.
+
+**Options:**
+- `--name <NAME>` - Name for this device (default: the host name)
+- `--device-type <TYPE>` - Device type (default: detected)
 
 ```bash
-ahenk-cli device authorize "ABC123DEF456"
+ahenk-cli device authorize '{"challenge_id": ...}'
+pbpaste | ahenk-cli device authorize -
 ```
 
 #### `ahenk-cli device remove <DEVICE_ID>`
@@ -602,11 +610,9 @@ On the primary device:
 ahenk-cli device pair
 ```
 
-On the new device:
+On the new device (no `init` needed):
 ```bash
-# Initialize and authorize
-ahenk-cli init
-ahenk-cli device authorize "PAIRING_CODE_FROM_QR"
+ahenk-cli device authorize '<code printed by device pair>'
 ahenk-cli start --daemon
 ```
 

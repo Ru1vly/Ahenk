@@ -1,9 +1,13 @@
-use crate::cli::config::Config;
+use crate::cli::config::{Config, DeviceConfig, UserConfig};
 use crate::cli::errors::{CliError, CliResult};
 use crate::cli::output;
 use crate::db::operations::{delete_device, get_devices_by_user_id, initialize_database};
+use crate::logic::pairing::{pair_with_authorizer, PairingHost};
 use crate::logic::sync::load_or_create_keypair;
-use crate::{AuthorizerWorkflow, NewDeviceWorkflow};
+use crate::NewDeviceWorkflow;
+
+/// How long a pairing code made by the CLI stays valid.
+const PAIRING_CODE_MINUTES: u64 = 5;
 
 /// Detect the current device type based on platform
 fn detect_device_type() -> String {
@@ -86,111 +90,157 @@ pub async fn list(json: bool, config: &Config) -> CliResult<()> {
     Ok(())
 }
 
-pub async fn pair(device_type: &str, _name: Option<&str>, config: &Config) -> CliResult<()> {
-    output::step(&format!(
-        "Generating pairing QR code for {} device",
-        device_type
-    ));
-
+pub async fn pair(address: Option<&str>, timeout_secs: u64, config: &Config) -> CliResult<()> {
     let user_config = config.user.as_ref().ok_or_else(|| {
         CliError::ConfigError("User not configured. Run 'ahenk-cli init' first".to_string())
     })?;
-
     let user_id = uuid::Uuid::parse_str(&user_config.id)
         .map_err(|_| CliError::ConfigError("Invalid user ID".to_string()))?;
-
-    // Get or generate device ID from config
     let device_id = config
         .device
         .as_ref()
         .and_then(|d| uuid::Uuid::parse_str(&d.id).ok())
         .ok_or_else(|| CliError::ConfigError("Device ID not configured".to_string()))?;
+    let address = address
+        .map(|a| {
+            a.parse::<libp2p::Multiaddr>()
+                .map_err(|_| CliError::ValidationError(format!("Invalid address: {}", a)))
+        })
+        .transpose()?;
 
-    // This device's long-term identity key; paired devices trust it
+    // This device's long-term identity key; the new device will trust it
     let keypair = load_or_create_keypair(&Config::device_key_path())
         .map_err(|e| CliError::ConfigError(format!("Failed to load device key: {}", e)))?;
 
-    // Get network listen address from config
-    let listen_addr = format!(
-        "/ip4/{}/tcp/{}",
-        config.network.listen_address, config.network.listen_port
-    );
+    let db_path = config.db_path();
+    let conn = initialize_database(&db_path).map_err(|e| CliError::DatabaseError(e.to_string()))?;
 
-    let mut authorizer = AuthorizerWorkflow::new();
+    // Listen on a free port so pairing works while the sync daemon runs
+    let listen = format!("/ip4/{}/tcp/0", config.network.listen_address)
+        .parse()
+        .map_err(|_| {
+            CliError::ConfigError(format!(
+                "Invalid listen address: {}",
+                config.network.listen_address
+            ))
+        })?;
+    output::step("Waiting for a device to pair");
+    let mut host = PairingHost::start(keypair, listen)
+        .await
+        .map_err(CliError::SyncError)?;
+    let qr_data = host
+        .create_qr_code(user_id, device_id, address)
+        .map_err(|e| CliError::AuthError(format!("Failed to create pairing code: {}", e)))?;
 
-    let qr_data = authorizer
-        .generate_qr_code(user_id, device_id, &keypair, listen_addr)
-        .map_err(|e| CliError::AuthError(format!("Failed to generate QR code: {}", e)))?;
-
-    output::success("QR Code generated successfully!");
-    output::info("Valid for: 5 minutes");
-    output::info(&format!("Device type: {}", device_type));
-
-    // Display QR code using qr2term if available
     #[cfg(feature = "cli")]
     {
-        use qr2term::print_qr;
-        output::info("\nScan this QR code with the new device:\n");
-        if let Err(e) = print_qr(&qr_data) {
+        output::info("Scan this code on the new device, or copy the text below it:\n");
+        if let Err(e) = qr2term::print_qr(&qr_data) {
             output::warning(&format!("Could not display QR code: {}", e));
-            output::info("QR code data (copy to new device):");
-            output::info(&qr_data);
         }
     }
-    #[cfg(not(feature = "cli"))]
-    {
-        output::info("QR code data (copy to new device):");
-        output::info(&qr_data);
-    }
+    println!("{}", qr_data);
+    println!();
+    output::info("On the new device run: ahenk-cli device authorize '<code>'");
+    output::info(&format!(
+        "The code works once and expires in {} minutes",
+        PAIRING_CODE_MINUTES
+    ));
 
+    let wait = std::time::Duration::from_secs(timeout_secs.min(PAIRING_CODE_MINUTES * 60));
+    let paired = host
+        .wait_for_device(&conn, wait)
+        .await
+        .map_err(CliError::AuthError)?;
+
+    output::success(&format!(
+        "Paired {} ({}), device {}",
+        paired.device_name, paired.device_type, paired.device_id
+    ));
+    output::info("The two devices sync with each other whenever both run the sync daemon");
     Ok(())
 }
 
-pub async fn authorize(code: &str, _config: &Config) -> CliResult<()> {
-    output::step("Authorizing device with code");
+pub async fn authorize(
+    code: &str,
+    name: Option<&str>,
+    device_type: Option<&str>,
+    config_path: Option<&str>,
+    config: &Config,
+) -> CliResult<()> {
+    let code = if code == "-" {
+        let mut buf = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)?;
+        buf
+    } else {
+        code.to_string()
+    };
+    let challenge = NewDeviceWorkflow::scan_qr_code(code.trim())
+        .map_err(|e| CliError::AuthError(format!("This is not a valid pairing code: {}", e)))?;
 
-    // Scan the QR code data
-    let challenge = NewDeviceWorkflow::scan_qr_code(code)
-        .map_err(|e| CliError::AuthError(format!("Failed to scan QR code: {}", e)))?;
+    if let Some(user) = &config.user {
+        if user.id != challenge.user_id.to_string() {
+            return Err(CliError::ConfigError(format!(
+                "This device is already set up for another account ({}). \
+                 Use a separate config with --config to join a different one",
+                user.id
+            )));
+        }
+    }
 
-    output::info(&format!("Challenge ID: {}", challenge.challenge_id));
-    output::info(&format!("Authorizer: {}", challenge.authorizer_peer_id));
+    let device_type = device_type
+        .map(str::to_string)
+        .unwrap_or_else(detect_device_type);
+    let device_name = name.map(str::to_string).unwrap_or_else(|| {
+        hostname::get()
+            .ok()
+            .and_then(|h| h.into_string().ok())
+            .unwrap_or_else(|| "ahenk-device".to_string())
+    });
 
-    // Prompt for device information
-    output::info("This device will be added to the account");
-
-    // This device's long-term identity key
-    let new_keypair = load_or_create_keypair(&Config::device_key_path())
+    let keypair = load_or_create_keypair(&Config::device_key_path())
         .map_err(|e| CliError::ConfigError(format!("Failed to load device key: {}", e)))?;
+    let db_path = config.db_path();
+    if let Some(parent) = std::path::Path::new(&db_path).parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let conn = initialize_database(&db_path).map_err(|e| CliError::DatabaseError(e.to_string()))?;
 
-    // Create pairing request with detected or default device type
-    let device_type = detect_device_type();
-    let device_name = format!("Device-{}", &uuid::Uuid::new_v4().to_string()[..8]);
-
-    let auth_response = NewDeviceWorkflow::create_pairing_request(
+    output::step(&format!(
+        "Contacting {} at {}",
+        challenge.authorizer_peer_id, challenge.authorizer_address
+    ));
+    let (response, _authorizer) = pair_with_authorizer(
+        &conn,
+        &keypair,
         &challenge,
         device_type.clone(),
         device_name.clone(),
-        &new_keypair,
+        std::time::Duration::from_secs(60),
     )
-    .map_err(|e| CliError::AuthError(format!("Failed to create pairing request: {}", e)))?;
+    .await
+    .map_err(CliError::AuthError)?;
 
-    output::info(&format!("Pairing request created for: {}", device_name));
-    output::info("Connect to authorizer to complete pairing");
+    let mut config = config.clone();
+    if config.user.is_none() {
+        config.user = Some(UserConfig {
+            id: challenge.user_id.to_string(),
+            name: String::new(),
+            email: String::new(),
+        });
+    }
+    config.device = Some(DeviceConfig {
+        id: response.requesting_device_id.to_string(),
+        device_type,
+        name: device_name.clone(),
+    });
+    config.save(config_path)?;
 
-    // In a full implementation, this would:
-    // 1. Establish P2P connection to authorizer
-    // 2. Send auth_response
-    // 3. Receive authorization result
-    // 4. Save device credentials locally
-
-    output::warning("Note: Full P2P connection not yet implemented");
-    output::info("Save this device information:");
-    output::info(&format!(
-        "  Device ID: {}",
-        auth_response.requesting_device_id
+    output::success(&format!(
+        "{} joined the account as device {}",
+        device_name, response.requesting_device_id
     ));
-
+    output::info("Start syncing with: ahenk-cli start --daemon");
     Ok(())
 }
 

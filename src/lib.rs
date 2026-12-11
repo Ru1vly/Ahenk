@@ -123,6 +123,9 @@ pub use auth::{
     DeviceAuthManager, NewDeviceWorkflow, PairingSession,
 };
 
+// Pairing over the network
+pub use logic::pairing::{pair_with_authorizer, PairedDevice, PairingHost};
+
 // ============================================================================
 // CRDT Operations
 // ============================================================================

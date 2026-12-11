@@ -195,6 +195,28 @@ let result = authorizer.authorize_device(&conn, &response)?;
 NewDeviceWorkflow::complete_pairing(&new_conn, &challenge, &response, &result)?;
 ```
 
+To let Ahenk carry the request over the network instead, use `PairingHost`
+on the existing device and `pair_with_authorizer` on the new one:
+
+```rust
+use ahenk::{pair_with_authorizer, PairingHost};
+use std::time::Duration;
+
+// Existing device: listen on a free port and show the code
+let mut host = PairingHost::start(key, "/ip4/0.0.0.0/tcp/0".parse()?).await?;
+let qr = host.create_qr_code(user_id, device_id, None)?;
+let paired = host.wait_for_device(&conn, Duration::from_secs(300)).await?;
+
+// New device: dial the address in the code and complete pairing
+let challenge = NewDeviceWorkflow::scan_qr_code(&qr)?;
+let (response, _authorizer) = pair_with_authorizer(
+    &new_conn, &new_key, &challenge, "phone".into(), "My phone".into(), Duration::from_secs(60),
+).await?;
+```
+
+From the command line this is `ahenk-cli device pair` on the existing device
+and `ahenk-cli device authorize '<code>'` on the new one.
+
 ### 5. Run Sync
 
 ```rust
