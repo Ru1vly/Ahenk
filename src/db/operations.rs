@@ -19,6 +19,12 @@ use uuid::Uuid;
 pub fn initialize_database(db_path: &str) -> Result<Connection> {
     let conn = Connection::open(db_path)?;
     restrict_permissions(db_path);
+    // The schema's foreign keys point at local metadata rows (users, devices)
+    // that a synced database does not always hold: a paired device has no
+    // local user row, and the oplog keeps operations from other devices.
+    // SQLite builds differ in whether they enforce foreign keys by default
+    // (the bundled build does), so set it explicitly and the same way everywhere.
+    conn.pragma_update(None, "foreign_keys", false)?;
 
     // Apply all pending migrations
     // This will create tables if they don't exist (new database)
@@ -487,4 +493,18 @@ pub fn delete_peer(conn: &Connection, peer_id: Uuid) -> Result<usize> {
         "DELETE FROM peers WHERE peer_id = ?1",
         params![peer_id.to_string()],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_key_enforcement_is_the_same_on_every_sqlite_build() {
+        let conn = initialize_database(":memory:").unwrap();
+        let enabled: bool = conn
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        assert!(!enabled);
+    }
 }
