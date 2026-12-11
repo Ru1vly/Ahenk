@@ -344,3 +344,87 @@ async fn removed_device_can_no_longer_sync() {
     assert!(a.get_connected_peers().is_empty());
     assert_eq!(title(&phone, "after-removal"), None);
 }
+
+#[tokio::test]
+async fn apps_get_remote_changes_as_records() {
+    use ahenk::{delete_record, get_record, list_records, put_record, RemoteChange};
+
+    let laptop = new_user("alice");
+    let phone = pair_new_device(&laptop);
+    let mut a = manager(&laptop);
+    let mut b = manager(&phone);
+    let mut feed = a.subscribe();
+    let addr = listen(&mut a, &mut b).await;
+    b.dial(addr).unwrap();
+    assert!(
+        drive(&mut a, &mut b, Duration::from_secs(10), |a, b| {
+            !a.get_connected_peers().is_empty() && !b.get_connected_peers().is_empty()
+        })
+        .await
+    );
+
+    // The phone writes a record and pushes it.
+    let op = {
+        let mut conn = phone.db.lock().unwrap();
+        put_record(
+            &mut conn,
+            phone.device_id,
+            "notes",
+            &json!({"id": "n1", "title": "hi"}),
+        )
+        .unwrap()
+    };
+    b.add_pending_change(op);
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let sink = got.clone();
+    assert!(
+        drive(&mut a, &mut b, Duration::from_secs(10), move |_, _| {
+            while let Ok(change) = feed.try_recv() {
+                sink.lock().unwrap().push(change);
+            }
+            !sink.lock().unwrap().is_empty()
+        })
+        .await,
+        "laptop got no change"
+    );
+    let RemoteChange::Upsert(record) = got.lock().unwrap()[0].clone() else {
+        panic!("expected an upsert");
+    };
+    assert_eq!((record.table.as_str(), record.id.as_str()), ("notes", "n1"));
+    assert_eq!(record.data["title"], "hi");
+    assert_eq!(record.updated_by, phone.device_id);
+
+    // Reading the record gives the same thing on both devices.
+    let on_laptop = get_record(&laptop.db.lock().unwrap(), laptop.user_id, "notes", "n1").unwrap();
+    let on_phone = get_record(&phone.db.lock().unwrap(), phone.user_id, "notes", "n1").unwrap();
+    assert_eq!(on_laptop, on_phone);
+    assert!(on_laptop.is_some());
+
+    // A delete arrives as a delete and the record disappears from lists.
+    let mut feed = a.subscribe();
+    let op = {
+        let mut conn = phone.db.lock().unwrap();
+        delete_record(&mut conn, phone.device_id, "notes", "n1").unwrap()
+    };
+    b.add_pending_change(op);
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let sink = got.clone();
+    assert!(
+        drive(&mut a, &mut b, Duration::from_secs(10), move |_, _| {
+            while let Ok(change) = feed.try_recv() {
+                sink.lock().unwrap().push(change);
+            }
+            !sink.lock().unwrap().is_empty()
+        })
+        .await
+    );
+    assert!(matches!(
+        &got.lock().unwrap()[0],
+        RemoteChange::Delete { id, .. } if id == "n1"
+    ));
+    assert!(
+        list_records(&laptop.db.lock().unwrap(), laptop.user_id, "notes")
+            .unwrap()
+            .is_empty()
+    );
+}

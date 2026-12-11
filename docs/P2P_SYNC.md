@@ -102,8 +102,10 @@ Device A                                Device B
   are queued and pushed when the device comes back online.
 - `SyncManager::run` pulls from every connected device on each heartbeat
   (10 seconds by default), so a missed push is picked up.
-- Operations that win their merge are queued for the app:
-  `drain_remote_changes`.
+- Operations that win their merge reach the app as `RemoteChange`s through
+  `SyncManager::subscribe`, and as raw operations through
+  `drain_remote_changes`. `records::get_record` and `list_records` read the
+  current version of any record.
 
 ## CRDT Conflict Resolution
 

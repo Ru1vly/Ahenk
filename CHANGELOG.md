@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `records` module: `put_record`, `delete_record`, `get_record` and
+  `list_records` read and write synced records without building oplog
+  entries by hand.
+- `SyncManager::subscribe()` delivers each remote change that wins as a
+  `RemoteChange` (`Upsert` or `Delete`) while `run()` owns the manager.
+
 ### Security
 - Sync now runs over a point-to-point request/response protocol instead of
   broadcasting every operation on a shared gossip topic. A device only talks

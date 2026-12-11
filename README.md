@@ -212,22 +212,40 @@ When a trusted device connects, each side pulls the operations it is missing
 (using a version vector) and pushes changes queued while offline. Local
 changes can be pushed right away with `sync.add_pending_change(entry)`.
 
-### 6. Apply Remote Changes
+### 6. Read, Write and React to Records
 
 Merging is last-writer-wins per record (`table` + `data["id"]`), ordered by
 hybrid logical clock timestamp, then device id, then operation id, so every
-device reaches the same result. Only the operations that won need to be
-applied to your tables:
+device reaches the same result. You can work with the records directly:
 
 ```rust
-for op in sync.drain_remote_changes() {
-    match op.op_type.as_str() {
-        "delete" => delete_from_my_table(&conn, &op.table, &op.data["id"])?,
-        _ => upsert_into_my_table(&conn, &op.table, &op.data)?,
+use ahenk::{delete_record, get_record, list_records, put_record, RemoteChange};
+use serde_json::json;
+
+// Write on this device and push right away
+let op = put_record(&mut conn, device_id, "notes", &json!({"id": "n1", "title": "Groceries"}))?;
+sync.add_pending_change(op);
+
+// Read the current version, wherever the last change came from
+let note = get_record(&conn, user_id, "notes", "n1")?;      // Option<Record>
+let notes = list_records(&conn, user_id, "notes")?;         // deleted ones left out
+
+// React to changes from other devices as they arrive, even while
+// `sync.run()` owns the manager
+let mut changes = sync.subscribe();
+tokio::spawn(async move {
+    while let Ok(change) = changes.recv().await {
+        match change {
+            RemoteChange::Upsert(record) => println!("{} {} changed", record.table, record.id),
+            RemoteChange::Delete { table, id, .. } => println!("{} {} deleted", table, id),
+        }
     }
-}
+});
 ```
 
+If a subscriber falls more than 1024 changes behind it gets a `Lagged`
+error; reload with `list_records`. Apps that keep their own tables can still
+take the raw winning operations with `sync.drain_remote_changes()`, and
 `merge` and `merge_for_user` return the same `MergeReport` if you move
 operations yourself.
 

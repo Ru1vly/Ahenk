@@ -16,6 +16,7 @@ use crate::logic::sync::{
     SyncMessage, SyncOutcome, MAX_BATCH_ENTRIES,
 };
 use crate::models::{OplogEntry, TrustedDevice};
+use crate::records::RemoteChange;
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use libp2p::request_response::{self, OutboundRequestId};
@@ -28,7 +29,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 #[cfg(feature = "tauri-api")]
 use tauri::{AppHandle, Emitter};
+use tokio::sync::broadcast;
 use uuid::Uuid;
+
+/// How many changes a [`SyncManager::subscribe`] receiver may fall behind.
+pub const CHANGE_FEED_CAPACITY: usize = 1024;
 
 /// Most remote changes kept for [`SyncManager::drain_remote_changes`].
 pub const MAX_QUEUED_REMOTE_CHANGES: usize = 10_000;
@@ -74,6 +79,8 @@ pub struct SyncManager {
     remote_changes: VecDeque<OplogEntry>,
     /// Is the device currently online
     is_online: bool,
+    /// Live feed of remote changes for [`SyncManager::subscribe`]
+    change_feed: broadcast::Sender<RemoteChange>,
 }
 
 impl SyncManager {
@@ -145,7 +152,19 @@ impl SyncManager {
             pending_changes: VecDeque::new(),
             remote_changes: VecDeque::new(),
             is_online: true,
+            change_feed: broadcast::channel(CHANGE_FEED_CAPACITY).0,
         })
+    }
+
+    /// Receive every remote change that becomes the current version of a
+    /// record, as it is merged. Works while [`SyncManager::run`] owns the
+    /// manager, so subscribe before starting it.
+    ///
+    /// A subscriber that falls more than [`CHANGE_FEED_CAPACITY`] changes
+    /// behind gets [`broadcast::error::RecvError::Lagged`]; it should then
+    /// reload what it shows with [`crate::records::list_records`].
+    pub fn subscribe(&self) -> broadcast::Receiver<RemoteChange> {
+        self.change_feed.subscribe()
     }
 
     /// This device's libp2p peer id (derived from its keypair)
@@ -446,6 +465,11 @@ impl SyncManager {
     fn record_merge(&mut self, report: &MergeReport) {
         if !report.applied.is_empty() {
             self.remote_changes.extend(report.applied.iter().cloned());
+            if self.change_feed.receiver_count() > 0 {
+                for change in report.applied.iter().filter_map(RemoteChange::from_op) {
+                    let _ = self.change_feed.send(change);
+                }
+            }
             let overflow = self
                 .remote_changes
                 .len()

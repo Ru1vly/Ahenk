@@ -50,6 +50,7 @@ pub mod error;
 pub mod ffi;
 pub mod logic;
 pub mod models;
+pub mod records;
 pub mod tauri_api;
 
 // CLI module (optional, enabled with "cli" feature)
@@ -128,6 +129,9 @@ pub use auth::{
 // ============================================================================
 
 pub use crdt::{local_apply, merge, merge_for_user, HybridLogicalClock, MergeReport};
+
+// Synced records
+pub use records::{delete_record, get_record, list_records, put_record, Record, RemoteChange};
 
 // ============================================================================
 // Tests
