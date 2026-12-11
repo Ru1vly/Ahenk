@@ -166,57 +166,70 @@ let entry = build_oplog_entry(
 local_apply(&mut conn, &entry)?;
 ```
 
-### 4. Set Up P2P Sync
+### 4. Pair Devices
+
+Devices of one user trust each other through a QR pairing. The existing
+device shows a short-lived, single-use challenge; the new device signs it
+with its own Ed25519 key. Both sides then store each other in
+`trusted_devices`, and only trusted devices of the same user ever exchange
+data.
 
 ```rust
-use ahenk::{create_swarm, P2PConfig, SyncMessage};
+use ahenk::{load_or_create_keypair, AuthorizerWorkflow, NewDeviceWorkflow};
 
-// Create P2P swarm with auto-discovery
-let mut swarm = create_swarm().await?;
+// Each device keeps one long-term key; its libp2p peer id is its identity.
+let key = load_or_create_keypair(&data_dir.join("device.key"))?;
 
-// Or with custom config
-let config = P2PConfig {
-    enable_mdns: true,
-    enable_relay: true,
-    relay_servers: vec!["relay.example.com".to_string()],
-    ..Default::default()
-};
-let mut swarm = create_swarm_with_config(config).await?;
+// On the existing device
+let mut authorizer = AuthorizerWorkflow::new();
+let qr = authorizer.generate_qr_code(user_id, device_id, &key, listen_addr)?;
 
-// Handle incoming sync messages
-while let Some(event) = swarm.select_next_some().await {
-    match event {
-        SwarmEvent::Behaviour(event) => {
-            // Handle sync messages, merge operations, etc.
-        }
-        _ => {}
+// On the new device
+let challenge = NewDeviceWorkflow::scan_qr_code(&qr)?;
+let response = NewDeviceWorkflow::create_pairing_request(&challenge, "phone".into(), "My phone".into(), &new_key)?;
+
+// Back on the existing device (the response travels over your own channel)
+let result = authorizer.authorize_device(&conn, &response)?;
+
+// On the new device, once it has the result
+NewDeviceWorkflow::complete_pairing(&new_conn, &challenge, &response, &result)?;
+```
+
+### 5. Run Sync
+
+```rust
+use ahenk::{P2PConfig, SyncManager};
+
+let mut sync = SyncManager::new(key, user_id, device_id, conn.clone(), P2PConfig::default())?;
+sync.listen(4001)?;
+
+// Handles discovery, pulls from paired devices on every heartbeat and
+// answers their requests. Untrusted peers are disconnected.
+tokio::spawn(async move { sync.run().await });
+```
+
+When a trusted device connects, each side pulls the operations it is missing
+(using a version vector) and pushes changes queued while offline. Local
+changes can be pushed right away with `sync.add_pending_change(entry)`.
+
+### 6. Apply Remote Changes
+
+Merging is last-writer-wins per record (`table` + `data["id"]`), ordered by
+hybrid logical clock timestamp, then device id, then operation id, so every
+device reaches the same result. Only the operations that won need to be
+applied to your tables:
+
+```rust
+for op in sync.drain_remote_changes() {
+    match op.op_type.as_str() {
+        "delete" => delete_from_my_table(&conn, &op.table, &op.data["id"])?,
+        _ => upsert_into_my_table(&conn, &op.table, &op.data)?,
     }
 }
 ```
 
-### 5. Implement Conflict Resolution
-
-```rust
-use ahenk::{merge, OplogEntry, HybridLogicalClock};
-
-// Receive operations from peer
-let remote_ops: Vec<OplogEntry> = get_from_peer();
-
-// Merge into oplog
-merge(&mut conn, &remote_ops)?;
-
-// Apply to your tables with your conflict resolution strategy
-for op in remote_ops {
-    match op.table.as_str() {
-        "my_app_table" => {
-            // Your app-specific logic
-            // Use op.timestamp (HLC) for last-write-wins or custom logic
-            apply_my_app_table_op(&conn, &op)?;
-        }
-        _ => {}
-    }
-}
-```
+`merge` and `merge_for_user` return the same `MergeReport` if you move
+operations yourself.
 
 ## CLI Tool
 
@@ -327,12 +340,16 @@ cargo test --lib --test integration_test
 
 ## Security
 
-- **Password hashing**: Argon2 with cryptographic salts
-- **Timing-safe comparison**: Constant-time password verification
+- **Password hashing**: Argon2 with cryptographic salts; login takes the same work whether or not the user exists
+- **Encrypted, authenticated transport**: every connection uses the Noise protocol, bound to the device's Ed25519 key
+- **Paired devices only**: a device answers and keeps connections only with devices it paired with, for the same user, and only ever sends that user's data
+- **Signed, single-use pairing**: challenges expire within 15 minutes and the response is signed over all its fields
+- **Validated input**: remote operations are checked for shape, size and clock drift before they are stored
+- **Database file permissions**: the database and device key are created readable by the owner only (Unix)
 - **SQL injection prevention**: Parameterized queries only
-- **Encrypted transport**: TLS/Noise protocol for P2P communication
-- **Device authorization**: Challenge-response authentication
-- **UUID primary keys**: Prevents enumeration attacks
+
+See [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) for the threat model and
+what is not protected yet.
 
 ## Documentation
 

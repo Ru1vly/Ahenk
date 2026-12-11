@@ -1,8 +1,8 @@
 use crate::cli::config::Config;
-use crate::cli::errors::{CliError, CliResult};
+use crate::cli::errors::CliResult;
 use crate::cli::output;
 
-pub async fn sync(force: bool, config: &Config) -> CliResult<()> {
+pub async fn sync(force: bool, _config: &Config) -> CliResult<()> {
     output::step("Triggering synchronization");
 
     output::info("Ahenk daemon performs automatic synchronization");

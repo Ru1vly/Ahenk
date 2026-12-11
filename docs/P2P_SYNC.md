@@ -13,22 +13,20 @@ Ahenk uses a decentralized P2P architecture based on libp2p for synchronizing da
 ```
 ┌─────────────────────────────────────────────────┐
 │          Application Layer                      │
-│  (OpLog sync, device authorization)            │
+│  (OpLog sync, device pairing)                   │
 ├─────────────────────────────────────────────────┤
 │          Protocol Layer                         │
-│  - SyncProtocol (request/response)             │
-│  - Heartbeat (keep-alive)                       │
-│  - Discovery (announce presence)                │
+│  - /ahenk/sync/1.0.0 (request/response, JSON)   │
 ├─────────────────────────────────────────────────┤
 │          Transport Layer                        │
-│  - mDNS (local discovery)                      │
-│  - Gossipsub (message propagation)             │
-│  - Relay (NAT traversal)                        │
-│  - DCUtR (hole punching)                        │
+│  - TCP, plus relay circuits when enabled        │
+│  - mDNS (local discovery)                       │
+│  - DCUtR (hole punching, with relays)           │
 ├─────────────────────────────────────────────────┤
 │          Security Layer                         │
-│  - Noise Protocol (encryption)                  │
-│  - Ed25519 (authentication)                     │
+│  - Noise protocol (encryption, peer auth)       │
+│  - Ed25519 device keys                          │
+│  - trusted_devices allow list per user          │
 └─────────────────────────────────────────────────┘
 ```
 
@@ -36,107 +34,76 @@ Ahenk uses a decentralized P2P architecture based on libp2p for synchronizing da
 
 #### 1. AhenkBehaviour
 
-Network behavior that combines multiple libp2p protocols:
-
 ```rust
 pub struct AhenkBehaviour {
-    pub mdns: mdns::tokio::Behaviour,           // Local discovery
-    pub gossipsub: gossipsub::Behaviour,        // Message propagation
-    pub relay_client: relay::client::Behaviour, // NAT traversal
-    pub dcutr: dcutr::Behaviour,               // Hole punching
+    pub mdns: Toggle<mdns::tokio::Behaviour>,                    // Local discovery
+    pub sync: request_response::json::Behaviour<SyncMessage, SyncMessage>,
+    pub relay_client: Toggle<relay::client::Behaviour>,          // NAT traversal
+    pub dcutr: Toggle<dcutr::Behaviour>,                         // Hole punching
 }
 ```
 
 #### 2. Peer Discovery
 
-**Local Network (mDNS)**:
-- Broadcasts presence on local network
-- Discovers peers on same WiFi/LAN
-- Zero configuration required
-- Fastest connection method
+- **mDNS** finds devices on the same network. Only devices in the local
+  `trusted_devices` table for this user are dialled.
+- **Relay servers and bootstrap nodes** from the configuration are dialled
+  and kept connected; they never receive data.
+- **DCUtR** upgrades relayed connections to direct ones where possible.
 
-**Global Network (Relay)**:
-- Connects through relay servers
-- Works across different networks
-- Enables NAT traversal
-- Fallback for direct connections
-
-**DCUtR (Direct Connection Upgrade)**:
-- Attempts to establish direct connection
-- Uses relay for coordination
-- Reduces relay server load
-- Better performance and privacy
+Any other peer that connects is disconnected.
 
 #### 3. Message Protocol
 
-Sync messages use JSON-encoded structures:
+Each message is one request and one response on its own stream:
 
 ```rust
 pub enum SyncMessage {
-    // Handshake
-    Hello {
-        peer_id: PeerId,
-        device_id: Uuid,
-        user_id: Uuid,
-        schema_version: i32,
-    },
-
-    // Request operations
-    RequestOps {
-        since: i64,  // HLC timestamp
-    },
-
-    // Send operations
-    SendOps {
-        operations: Vec<OplogEntry>,
-    },
-
-    // Heartbeat
+    /// Request: send me this user's operations newer than `known`
+    /// (device id -> newest timestamp I have from it)
+    RequestSync { user_id: Uuid, known: Vec<(Uuid, i64)> },
+    /// Response to RequestSync, or a request that pushes operations
+    SyncData { user_id: Uuid, entries: Vec<OplogEntry>, more: bool },
+    /// Request: which device this is
+    Announce { user_id: Uuid, device_id: Uuid, peer_id: String },
+    /// Responses
+    Ack { applied: usize, rejected: usize },
+    Denied { reason: String },
+    /// Keepalive
     Ping { timestamp: i64 },
     Pong { timestamp: i64 },
-
-    // Error
-    Error { message: String },
 }
 ```
 
+Every request is checked against the trusted-device record of the
+connection it arrived on. See [SECURITY_MODEL.md](SECURITY_MODEL.md).
+
 ## Synchronization Flow
 
-### Initial Sync
+### On connect
 
 ```
-Device A                           Device B
-   |                                  |
-   |------ Hello (device_id, user) ->|
-   |<----- Hello (device_id, user) --|
-   |                                  |
-   | [Verify both devices belong     |
-   |  to same user account]          |
-   |                                  |
-   |------ RequestOps (since: 0) --->|
-   |<----- SendOps (all ops) ---------|
-   |                                  |
-   |------ RequestOps (since: 0) --->|
-   |<----- SendOps (all ops) ---------|
-   |                                  |
-   | [Both devices now have          |
-   |  complete operation history]    |
+Device A                                Device B
+   |  Noise handshake (peer ids proven)    |
+   |  [each checks the other is a trusted  |
+   |   device of the same user]            |
+   |                                       |
+   |--- RequestSync(known_A) ------------->|
+   |<-- SyncData(missing ops, more) -------|
+   |<-- RequestSync(known_B) --------------|
+   |--- SyncData(missing ops, more) ------>|
+   |   [repeat while more = true]          |
 ```
 
-### Incremental Sync
+### Live changes and heartbeat
 
-```
-Device A                           Device B
-   |                                  |
-   | [Device A creates new operation] |
-   |                                  |
-   |------ SendOps (new ops) -------->|
-   |                                  |
-   | [Device B applies operations]   |
-   | [Device B sends back ACK]       |
-   |                                  |
-   |<----- Pong -----------------------|
-```
+- `add_pending_change` pushes a local change to every connected trusted
+  device (`SyncData` request, answered by `Ack`). Changes made while offline
+  are queued and pushed when the device comes back online.
+- `SyncManager::run` pulls from every connected device on each heartbeat
+  (10 seconds by default), so a missed push is picked up.
+- Operations that win their merge are queued for the app:
+  `drain_remote_changes`.
 
 ## CRDT Conflict Resolution
 
@@ -302,19 +269,10 @@ transport
 
 ### Device Authorization
 
-Only authorized devices can sync:
-
-```rust
-// Check device authorization before syncing
-fn verify_device_authorized(
-    conn: &Connection,
-    peer_device_id: Uuid,
-    local_user_id: Uuid,
-) -> Result<bool> {
-    let device = get_device(conn, peer_device_id)?;
-    Ok(device.user_id == local_user_id)
-}
-```
+Only paired devices of the same user can sync. The check uses the libp2p
+peer id proven by the Noise handshake, looked up in `trusted_devices`
+(filled by pairing). The full model, including what is not protected yet,
+is in [SECURITY_MODEL.md](SECURITY_MODEL.md).
 
 ### Message Signing
 

@@ -66,7 +66,7 @@ pub use error::{AhenkError, Result};
 // Core Models
 // ============================================================================
 
-pub use models::{Device, OplogEntry, Peer, User};
+pub use models::{Device, OplogEntry, Peer, PublicUser, TrustedDevice, User};
 
 // ============================================================================
 // Database Operations
@@ -107,7 +107,8 @@ pub use logic::build_oplog_entry;
 pub use logic::sync::{
     connect_to_bootstrap_nodes, connect_to_relay_servers, create_swarm, create_swarm_default,
     decode_sync_message, encode_sync_message, generate_device_id, handle_sync_message,
-    parse_multiaddr_peer_id, update_peer_info, AhenkBehaviour, P2PConfig, SyncMessage,
+    load_or_create_keypair, parse_multiaddr_peer_id, update_peer_info, AhenkBehaviour, P2PConfig,
+    SyncMessage, SyncOutcome,
 };
 
 // Sync manager for orchestrating P2P operations
@@ -126,7 +127,7 @@ pub use auth::{
 // CRDT Operations
 // ============================================================================
 
-pub use crdt::{local_apply, merge, HybridLogicalClock};
+pub use crdt::{local_apply, merge, merge_for_user, HybridLogicalClock, MergeReport};
 
 // ============================================================================
 // Tests

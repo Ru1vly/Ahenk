@@ -10,11 +10,18 @@ pub struct Migration {
 
 /// List of all migrations in order
 /// Each migration should be numbered sequentially starting from 1
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    description: "Initial schema - database synchronization infrastructure",
-    sql: include_str!("migrations/001_initial_schema.sql"),
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        description: "Initial schema - database synchronization infrastructure",
+        sql: include_str!("migrations/001_initial_schema.sql"),
+    },
+    Migration {
+        version: 2,
+        description: "Sync security - user-scoped oplog, LWW state, trusted devices",
+        sql: include_str!("migrations/002_sync_security.sql"),
+    },
+];
 
 /// Initialize the schema_version table if it doesn't exist
 fn ensure_schema_version_table(conn: &Connection) -> Result<()> {
@@ -47,22 +54,29 @@ pub fn get_current_version(conn: &Connection) -> Result<i32> {
     }
 }
 
-/// Apply a single migration
+/// Apply a single migration atomically: either the whole migration and its
+/// version record are written, or nothing is.
 fn apply_migration(conn: &Connection, migration: &Migration) -> Result<()> {
-    // Execute the migration SQL
-    conn.execute_batch(migration.sql)?;
+    conn.execute_batch("SAVEPOINT ahenk_migration")?;
 
-    // Record the migration in schema_version table
-    conn.execute(
-        "INSERT INTO schema_version (version, applied_at, description) VALUES (?1, ?2, ?3)",
-        rusqlite::params![
-            migration.version,
-            Utc::now().to_rfc3339(),
-            migration.description
-        ],
-    )?;
+    let result = conn.execute_batch(migration.sql).and_then(|_| {
+        conn.execute(
+            "INSERT INTO schema_version (version, applied_at, description) VALUES (?1, ?2, ?3)",
+            rusqlite::params![
+                migration.version,
+                Utc::now().to_rfc3339(),
+                migration.description
+            ],
+        )
+    });
 
-    Ok(())
+    match result {
+        Ok(_) => conn.execute_batch("RELEASE ahenk_migration"),
+        Err(e) => {
+            conn.execute_batch("ROLLBACK TO ahenk_migration; RELEASE ahenk_migration")?;
+            Err(e)
+        }
+    }
 }
 
 /// Apply all pending migrations
@@ -73,12 +87,7 @@ pub fn apply_migrations(conn: &Connection) -> Result<()> {
 
     for migration in MIGRATIONS {
         if migration.version > current_version {
-            println!(
-                "Applying migration {}: {}",
-                migration.version, migration.description
-            );
             apply_migration(conn, migration)?;
-            println!("Migration {} applied successfully", migration.version);
         }
     }
 

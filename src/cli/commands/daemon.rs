@@ -3,11 +3,10 @@ use crate::cli::daemon as daemon_utils;
 use crate::cli::errors::{CliError, CliResult};
 use crate::cli::output;
 use crate::db::operations::initialize_database;
-use crate::logic::sync::{create_swarm, P2PConfig};
+use crate::logic::sync::{load_or_create_keypair, P2PConfig};
 use crate::logic::sync_manager::SyncManager;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::time;
 
 pub async fn start(
     daemon: bool,
@@ -25,11 +24,11 @@ pub async fn start(
     }
 
     // Check if user is configured
-    let user_config = config.user.as_ref().ok_or_else(|| {
+    let _user_config = config.user.as_ref().ok_or_else(|| {
         CliError::ConfigError("User not configured. Run 'ahenk-cli init' first.".to_string())
     })?;
 
-    let device_config = config.device.as_ref().ok_or_else(|| {
+    let _device_config = config.device.as_ref().ok_or_else(|| {
         CliError::ConfigError("Device not configured. Run 'ahenk-cli init' first.".to_string())
     })?;
 
@@ -38,9 +37,8 @@ pub async fn start(
 
         #[cfg(unix)]
         {
-            daemon_utils::daemonize(&pid_file)?;
-            // After daemonize, we're in the child process
-            run_sync_loop(port, config).await?;
+            let pid = daemon_utils::daemonize(&pid_file, port, config_path)?;
+            output::success(&format!("Daemon started (PID: {})", pid));
         }
 
         #[cfg(not(unix))]
@@ -90,9 +88,10 @@ async fn run_sync_loop(port: u16, config: &Config) -> CliResult<()> {
     let conn = initialize_database(&db_path).map_err(|e| CliError::DatabaseError(e.to_string()))?;
     let conn = Arc::new(Mutex::new(conn));
 
-    // Generate keypair for P2P
-    let (peer_id, keypair) = crate::logic::sync::generate_device_id();
-    log::info!("Generated peer ID: {}", peer_id);
+    // Load this device's long-term identity key (created on first start)
+    let keypair = load_or_create_keypair(&Config::device_key_path())
+        .map_err(|e| CliError::ConfigError(format!("Failed to load device key: {}", e)))?;
+    log::info!("Peer ID: {}", libp2p::PeerId::from(keypair.public()));
 
     // Create P2P config
     let p2p_config = P2PConfig {
@@ -110,8 +109,11 @@ async fn run_sync_loop(port: u16, config: &Config) -> CliResult<()> {
 
     // Start listening
     let listen_addr = format!("/ip4/{}/tcp/{}", config.network.listen_address, port);
+    let multiaddr = listen_addr
+        .parse()
+        .map_err(|e| CliError::ConfigError(format!("Invalid listen address: {}", e)))?;
     sync_manager
-        .listen(port)
+        .listen_on(multiaddr)
         .map_err(|e| CliError::SyncError(format!("Failed to start listening: {}", e)))?;
 
     log::info!("Listening on {}", listen_addr);
@@ -126,26 +128,17 @@ async fn run_sync_loop(port: u16, config: &Config) -> CliResult<()> {
             .map_err(|e| CliError::SyncError(format!("Failed to connect to network: {}", e)))?;
     }
 
-    // Announce presence
-    sync_manager
-        .announce_presence()
-        .map_err(|e| CliError::SyncError(format!("Failed to announce presence: {}", e)))?;
-
     log::info!("Sync manager initialized and running");
 
-    // Main event loop
-    loop {
-        // Process events
-        if let Err(e) = sync_manager.process_event().await {
-            log::error!("Error processing event: {}", e);
-        }
-
-        // Small delay to prevent busy loop
-        time::sleep(Duration::from_millis(100)).await;
-    }
+    // Main event loop: handles network events and pulls from paired devices
+    // every heartbeat.
+    sync_manager
+        .run()
+        .await
+        .map_err(|e| CliError::SyncError(e.to_string()))
 }
 
-pub async fn stop(config: &Config) -> CliResult<()> {
+pub async fn stop(_config: &Config) -> CliResult<()> {
     let pid_file = Config::pid_file();
 
     output::step("Stopping daemon");
@@ -171,7 +164,7 @@ pub async fn restart(daemon: bool, config: &Config) -> CliResult<()> {
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     // Start again
-    start(daemon, 0, None, config).await?;
+    start(daemon, config.network.listen_port, None, config).await?;
 
     Ok(())
 }
@@ -215,7 +208,7 @@ fn print_status(json: bool, config: &Config, pid_file: &std::path::Path) -> CliR
         let status_text = if is_running { "Running" } else { "Stopped" };
         let uptime_text = if is_running {
             daemon_utils::get_uptime(pid_file)
-                .map(|u| daemon_utils::format_uptime(u))
+                .map(daemon_utils::format_uptime)
                 .unwrap_or_else(|_| "Unknown".to_string())
         } else {
             "N/A".to_string()

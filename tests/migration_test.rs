@@ -23,7 +23,7 @@ fn test_fresh_database_migration() {
 
     // Verify schema version
     let version = get_current_version(&conn).unwrap();
-    assert_eq!(version, 1, "Fresh database should be at version 1");
+    assert_eq!(version, 2, "Fresh database should be at version 2");
 
     // Verify core tables exist by checking sqlite_master
     let table_count: i32 = conn
@@ -34,8 +34,9 @@ fn test_fresh_database_migration() {
         )
         .unwrap();
 
-    // We should have: users, devices, oplog, peers, schema_version = 5 tables
-    assert_eq!(table_count, 5, "Should have 5 tables in core sync schema");
+    // users, devices, oplog, peers, schema_version, crdt_state,
+    // trusted_devices = 7 tables
+    assert_eq!(table_count, 7, "Should have 7 tables in core sync schema");
 }
 
 #[test]
@@ -86,7 +87,7 @@ fn test_idempotent_migrations() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(table_count, 5);
+    assert_eq!(table_count, 7);
 }
 
 #[test]

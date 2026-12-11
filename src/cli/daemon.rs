@@ -15,16 +15,16 @@ pub fn is_running(pid_file: &Path) -> bool {
         Err(_) => return false,
     };
 
-    let pid: i32 = match pid_str.parse() {
-        Ok(p) => p,
-        Err(_) => return false,
+    let pid: i32 = match parse_pid(&pid_str) {
+        Some(p) => p,
+        None => return false,
     };
 
     // Check if process with PID is running
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
-        // Send signal 0 to check if process exists
+        // Send signal 0 to check if process exists. `pid` is > 1 (see
+        // `parse_pid`), so this never addresses a process group.
         let result = unsafe { libc::kill(pid, 0) };
         if result == 0 {
             return true;
@@ -36,18 +36,14 @@ pub fn is_running(pid_file: &Path) -> bool {
 
     #[cfg(windows)]
     {
-        // On Windows, try to open the process
-        use std::os::windows::io::AsRawHandle;
-        use std::ptr;
-        use winapi::um::processthreadsapi::OpenProcess;
-        use winapi::um::winnt::PROCESS_QUERY_INFORMATION;
-
-        unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid as u32);
-            if handle != ptr::null_mut() {
-                winapi::um::handleapi::CloseHandle(handle);
-                return true;
-            }
+        // Ask the system whether a process with this PID exists.
+        let running = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {}", pid), "/NH"])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).contains(&pid.to_string()))
+            .unwrap_or(false);
+        if running {
+            return true;
         }
         // Process doesn't exist, clean up PID file
         fs::remove_file(pid_file).ok();
@@ -68,12 +64,18 @@ pub fn get_pid(pid_file: &Path) -> CliResult<i32> {
     }
 
     let pid_str = fs::read_to_string(pid_file)?;
-    let pid: i32 = pid_str
-        .trim()
-        .parse()
-        .map_err(|_| CliError::DaemonError("Invalid PID file".to_string()))?;
+    parse_pid(&pid_str).ok_or_else(|| CliError::DaemonError("Invalid PID file".to_string()))
+}
 
-    Ok(pid)
+/// Parse a PID from a PID file. Only values above 1 are accepted: `kill(0)`
+/// and `kill(-1)` signal whole process groups (or every process the user
+/// owns), and PID 1 is init, so a corrupted or tampered PID file must never
+/// produce one of them.
+pub fn parse_pid(contents: &str) -> Option<i32> {
+    match contents.trim().parse::<i32>() {
+        Ok(pid) if pid > 1 => Some(pid),
+        _ => None,
+    }
 }
 
 /// Write PID to file
@@ -140,42 +142,56 @@ pub fn stop_daemon(pid_file: &Path) -> CliResult<()> {
     Ok(())
 }
 
-/// Start the daemon in the background
+/// Start the daemon in the background.
+///
+/// Forking a process that already runs a multi-threaded async runtime leaves
+/// the child without its worker threads, so instead this starts a new copy
+/// of the CLI in foreground mode, detached into its own process group, with
+/// its output going to `nexus-daemon.log` next to the PID file. The child
+/// writes its own PID file.
 #[cfg(unix)]
-pub fn daemonize(pid_file: &Path) -> CliResult<()> {
-    use daemonize_me::{Daemon, Group, User};
-    use std::fs::File;
+pub fn daemonize(pid_file: &Path, port: u16, config_path: Option<&str>) -> CliResult<u32> {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::process::CommandExt;
 
-    let log_file = pid_file
-        .parent()
-        .unwrap_or(Path::new("/tmp"))
-        .join("nexus-daemon.log");
+    let dir = pid_file.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let log_file = dir.join("nexus-daemon.log");
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&log_file)
+        .map_err(|e| CliError::DaemonError(format!("Failed to open log file: {}", e)))?;
+    let log_err = log
+        .try_clone()
+        .map_err(|e| CliError::DaemonError(format!("Failed to open log file: {}", e)))?;
 
-    let stdout = File::create(&log_file)
-        .map_err(|e| CliError::DaemonError(format!("Failed to create log file: {}", e)))?;
-    let stderr = File::create(&log_file)
-        .map_err(|e| CliError::DaemonError(format!("Failed to create log file: {}", e)))?;
+    let exe = std::env::current_exe()
+        .map_err(|e| CliError::DaemonError(format!("Cannot find own executable: {}", e)))?;
+    let mut command = Command::new(exe);
+    if let Some(path) = config_path {
+        command.arg("--config").arg(path);
+    }
+    command
+        .arg("start")
+        .arg("--port")
+        .arg(port.to_string())
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(log_err)
+        .process_group(0);
 
-    let daemon = Daemon::new()
-        .pid_file(pid_file, Some(false))
-        .work_dir(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")))
-        .stdout(stdout)
-        .stderr(stderr);
-
-    daemon
-        .start()
-        .map_err(|e| CliError::DaemonError(format!("Failed to daemonize: {}", e)))?;
-
-    // Write PID to file (daemonize-me may not write it automatically with Some(false))
-    let pid = std::process::id() as i32;
-    write_pid(pid_file, pid)?;
-
-    Ok(())
+    let child = command
+        .spawn()
+        .map_err(|e| CliError::DaemonError(format!("Failed to start daemon: {}", e)))?;
+    Ok(child.id())
 }
 
 /// Start the daemon in the background (Windows fallback)
 #[cfg(windows)]
-pub fn daemonize(pid_file: &Path) -> CliResult<()> {
+pub fn daemonize(_pid_file: &Path, _port: u16, _config_path: Option<&str>) -> CliResult<u32> {
     // On Windows, we'll just spawn a detached process
     // The actual implementation would use Windows services, but for simplicity
     // we'll just note that full daemon support requires more work on Windows
@@ -216,5 +232,3 @@ pub fn format_uptime(seconds: u64) -> String {
         format!("{}s", secs)
     }
 }
-
-use std::path::PathBuf;

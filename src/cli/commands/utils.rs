@@ -15,7 +15,7 @@ pub async fn query(sql: &str, json: bool, config: &Config) -> CliResult<()> {
         .map_err(|e| CliError::DatabaseError(e.to_string()))?;
 
     let column_count = stmt.column_count();
-    let column_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let column_names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
 
     let rows = stmt
         .query_map(params![], |row| {
@@ -159,7 +159,7 @@ pub async fn oplog(
 
 pub async fn info(json: bool) -> CliResult<()> {
     let version = env!("CARGO_PKG_VERSION");
-    let system = sysinfo::System::new_all();
+    let _system = sysinfo::System::new_all();
 
     if json {
         output::json(&serde_json::json!({

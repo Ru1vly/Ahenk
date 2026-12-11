@@ -122,7 +122,7 @@ merge(&mut conn, &remote_ops)?;
 - ✅ mDNS local network discovery
 - ✅ Relay servers for NAT traversal
 - ✅ DCUtR hole punching
-- ✅ Gossipsub message propagation
+- ✅ Point-to-point request/response sync between paired devices
 - ✅ Noise Protocol encryption (ChaCha20-Poly1305)
 
 **API Surface:**
