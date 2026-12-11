@@ -1,0 +1,130 @@
+---
+// Command-palette search over a build-time index (/search.json). No external service.
+---
+<dialog class="search" id="search" aria-label="Search the docs">
+  <form method="dialog" class="search__field" role="search">
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg>
+    <label class="visually-hidden" for="search-input">Search</label>
+    <input id="search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false"
+      role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list" />
+    <button class="icon-button" value="close" aria-label="Close search">Esc</button>
+  </form>
+  <ul class="search__results" id="search-results" role="listbox"></ul>
+  <p class="search__empty" id="search-empty" hidden>Nothing found. Try a function name like <code>merge</code> or a word like <em>pairing</em>.</p>
+  <div class="search__hint" aria-hidden="true"><span>↑↓ Move</span><span>↵ Open</span><span>Esc Close</span></div>
+</dialog>
+
+<script>
+  type Item = { index: string; title: string; section: string; url: string; description: string; headings: { text: string; slug: string }[]; body: string };
+
+  const dialog = document.getElementById('search') as HTMLDialogElement;
+  const input = document.getElementById('search-input') as HTMLInputElement;
+  const list = document.getElementById('search-results') as HTMLUListElement;
+  const empty = document.getElementById('search-empty') as HTMLElement;
+  let items: Item[] | null = null;
+  let active = 0;
+
+  async function load() {
+    if (items) return items;
+    const res = await fetch('/search.json');
+    items = (await res.json()) as Item[];
+    return items;
+  }
+
+  type Hit = { item: Item; score: number; heading?: { text: string; slug: string } };
+
+  function search(query: string, all: Item[]): Hit[] {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return all.map((item) => ({ item, score: 0 }));
+    const hits: Hit[] = [];
+    for (const item of all) {
+      let score = 0;
+      let best: Hit['heading'];
+      let ok = true;
+      for (const t of terms) {
+        let s = 0;
+        if (item.title.toLowerCase().includes(t)) s += 10;
+        const h = item.headings.find((h) => h.text.toLowerCase().includes(t));
+        if (h) { s += 6; best ??= h; }
+        if (item.description.toLowerCase().includes(t)) s += 3;
+        if (item.body.includes(t)) s += 1;
+        if (!s) { ok = false; break; }
+        score += s;
+      }
+      if (ok) hits.push({ item, score, heading: best });
+    }
+    return hits.sort((a, b) => b.score - a.score).slice(0, 12);
+  }
+
+  function render(hits: Hit[]) {
+    list.replaceChildren();
+    empty.hidden = hits.length > 0;
+    hits.forEach((hit, i) => {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = hit.heading ? `${hit.item.url}#${hit.heading.slug}` : hit.item.url;
+      a.id = `search-opt-${i}`;
+      a.setAttribute('role', 'option');
+      a.setAttribute('aria-selected', String(i === active));
+      const num = document.createElement('span');
+      num.className = 'num';
+      num.textContent = hit.item.index;
+      const text = document.createElement('span');
+      const title = document.createElement('span');
+      title.className = 'search__title';
+      title.textContent = hit.item.title;
+      const crumb = document.createElement('span');
+      crumb.className = 'search__crumb';
+      crumb.textContent = hit.heading ? `${hit.item.section} / ${hit.heading.text}` : `${hit.item.section} / ${hit.item.description}`;
+      text.append(title, crumb);
+      a.append(num, text);
+      li.append(a);
+      list.append(li);
+    });
+    input.setAttribute('aria-activedescendant', hits.length ? `search-opt-${active}` : '');
+  }
+
+  let current: Hit[] = [];
+  async function update() {
+    const all = await load();
+    current = search(input.value, all);
+    active = 0;
+    render(current);
+  }
+
+  function move(delta: number) {
+    if (!current.length) return;
+    active = (active + delta + current.length) % current.length;
+    list.querySelectorAll('a').forEach((a, i) => a.setAttribute('aria-selected', String(i === active)));
+    input.setAttribute('aria-activedescendant', `search-opt-${active}`);
+    list.querySelector(`#search-opt-${active}`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function openSearch() {
+    if (dialog.open) return;
+    dialog.showModal();
+    input.select();
+    update();
+  }
+
+  input.addEventListener('input', update);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      const a = list.querySelector<HTMLAnchorElement>(`#search-opt-${active}`);
+      if (a) window.location.href = a.href;
+    }
+  });
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+
+  document.addEventListener('keydown', (e) => {
+    const typing = e.target instanceof HTMLElement && e.target.closest('input, textarea, [contenteditable]');
+    if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) {
+      e.preventDefault();
+      openSearch();
+    }
+  });
+  document.querySelectorAll('[data-open-search]').forEach((el) => el.addEventListener('click', openSearch));
+</script>

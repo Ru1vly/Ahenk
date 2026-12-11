@@ -1,0 +1,64 @@
+---
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
+import '../styles/global.css';
+import Mark from '../components/Mark.astro';
+import Search from '../components/Search.astro';
+import { REPO } from '../lib/nav';
+
+interface Props {
+  title: string;
+  description: string;
+  /** Which top-bar link is current. */
+  current?: 'docs' | 'cli' | 'api' | null;
+}
+const { title, description, current = null } = Astro.props;
+const fullTitle = title === 'Ahenk' ? 'Ahenk: offline sync for SQLite apps, in Rust' : `${title} · Ahenk`;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta name="theme-color" content="#e9e8e3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f0f0e" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="guides grid" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+
+    <header class="bar grid">
+      <a class="bar__home" href="/" aria-label="Ahenk home"><Mark class="bar__mark" /> Ahenk</a>
+      <span class="bar__tagline">Offline sync for SQLite apps, in Rust</span>
+      <nav class="bar__nav" aria-label="Main">
+        <a class="bar__link" href="/docs/introduction" aria-current={current === 'docs' ? 'page' : undefined}>Docs</a>
+        <a class="bar__link" href="/docs/cli" aria-current={current === 'cli' ? 'page' : undefined}>CLI</a>
+        <a class="bar__link" href="/docs/api" aria-current={current === 'api' ? 'page' : undefined}>API</a>
+        <a class="bar__link" href={REPO}>GitHub</a>
+        <button class="search-trigger" type="button" data-open-search aria-label="Search the docs">
+          Search <kbd>⌘K</kbd>
+        </button>
+        <slot name="menu" />
+      </nav>
+    </header>
+
+    <slot />
+
+    <footer class="footer grid">
+      <span>Ahenk 0.1 · MIT or Apache-2.0</span>
+      <span>“Ahenk” is Turkish for harmony.</span>
+      <span class="footer__end">
+        <a href={REPO}>Source</a>
+        <a href="/docs/status">Project status</a>
+        <a href={`${REPO}/issues`}>Report an issue</a>
+      </span>
+    </footer>
+
+    <Search />
+  </body>
+</html>

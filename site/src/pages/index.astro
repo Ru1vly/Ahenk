@@ -1,0 +1,489 @@
+---
+import Base from '../layouts/Base.astro';
+import Wordmark from '../components/Wordmark.astro';
+import { getOrderedDocs, REPO } from '../lib/nav';
+
+const docs = await getOrderedDocs();
+const minutes = (body = '') => Math.max(1, Math.round(body.split(/\s+/).length / 220));
+
+const install = `[dependencies]
+ahenk = { git = "${REPO}" }`;
+
+const deviceA = [
+  { t: '10:02:11.004', op: 'update', row: 'note 7', val: 'title = "Groceries"' },
+  { t: '10:05:40.118', op: 'create', row: 'note 9', val: 'title = "Call Ece"' },
+];
+const deviceB = [
+  { t: '10:03:52.660', op: 'update', row: 'note 7', val: 'title = "Groceries + milk"' },
+  { t: '10:04:01.002', op: 'delete', row: 'note 3', val: '' },
+];
+const merged = [
+  { t: '10:02:11.004', from: 'A', op: 'update', row: 'note 7', val: 'title = "Groceries"', lost: true },
+  { t: '10:03:52.660', from: 'B', op: 'update', row: 'note 7', val: 'title = "Groceries + milk"' },
+  { t: '10:04:01.002', from: 'B', op: 'delete', row: 'note 3', val: '' },
+  { t: '10:05:40.118', from: 'A', op: 'create', row: 'note 9', val: 'title = "Call Ece"' },
+];
+---
+<Base title="Ahenk" description="Ahenk is a Rust library that keeps a SQLite database in step across a person's devices: an operation log, hybrid logical clocks, QR pairing and peer-to-peer sync, with no server in the middle.">
+  <main id="main">
+    <section class="hero grid" aria-labelledby="hero-title">
+      <h1 id="hero-title" class="visually-hidden">Ahenk</h1>
+      <div class="hero__mark"><Wordmark /></div>
+    </section>
+
+    <section class="intro grid">
+      <p class="intro__name">
+        <span class="label">Ahenk</span>
+        <span class="intro__gloss">Turkish for harmony. Many copies of one database, in agreement.</span>
+      </p>
+      <div class="intro__pitch">
+        <p>
+          A Rust library that keeps a SQLite database in step across a person's devices, with no server in the middle.
+          Every change goes into an operation log stamped by a hybrid logical clock. Devices find each other on the local
+          network or through a relay, and merge their logs into one order.
+        </p>
+        <p class="intro__actions">
+          <a class="button button--solid" href="/docs/quick-start">Quick start</a>
+          <a class="button" href="/docs/introduction">Read the docs</a>
+        </p>
+      </div>
+
+      <nav class="contents" aria-label="Documentation contents">
+        <ol>
+          {docs.map(({ doc, index }) => (
+            <li>
+              <a href={`/docs/${doc.id}`}>
+                <span class="num">{index}</span>
+                <span class="contents__text">
+                  <span class="contents__title">{doc.data.title}</span>
+                  <span class="contents__desc">{doc.data.description}</span>
+                </span>
+                <span class="num contents__time">{minutes(doc.body)} min</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      </nav>
+    </section>
+
+    <section class="block grid" aria-labelledby="install-title">
+      <div class="block__side">
+        <h2 id="install-title" class="label">Install</h2>
+        <p>Not on crates.io yet. Add it from GitHub. SQLite comes from your system.</p>
+      </div>
+      <div class="block__body install">
+        <pre class="install__code"><code>{install}</code></pre>
+        <button class="copy-inline" type="button" data-copy={install}>Copy</button>
+      </div>
+    </section>
+
+    <section class="block grid" aria-labelledby="merge-title">
+      <div class="block__side">
+        <h2 id="merge-title" class="label">One merge</h2>
+        <p>
+          Two phones edit the same notes while offline. When they meet, each operation is placed by its clock, and the later
+          edit to note 7 wins on both.
+        </p>
+        <p><a href="/docs/merging">How merging works</a></p>
+      </div>
+      <div class="block__body merge" role="group" aria-label="Example: two operation logs merging">
+        <div class="merge__col">
+          <h3 class="label">Device A · offline</h3>
+          <ol>
+            {deviceA.map((r) => (
+              <li><span class="num">{r.t}</span><span><b>{r.op}</b> {r.row}</span><span class="merge__val">{r.val}</span></li>
+            ))}
+          </ol>
+        </div>
+        <div class="merge__col">
+          <h3 class="label">Device B · offline</h3>
+          <ol>
+            {deviceB.map((r) => (
+              <li><span class="num">{r.t}</span><span><b>{r.op}</b> {r.row}</span><span class="merge__val">{r.val}</span></li>
+            ))}
+          </ol>
+        </div>
+        <div class="merge__col merge__col--result">
+          <h3 class="label">Both, after sync</h3>
+          <ol>
+            {merged.map((r) => (
+              <li class={r.lost ? 'is-lost' : undefined}>
+                <span class="num">{r.t}</span>
+                <span><b>{r.op}</b> {r.row} <span class="merge__from">from {r.from}</span></span>
+                <span class="merge__val">{r.val}{r.lost && <span class="visually-hidden"> (replaced by the later edit)</span>}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="block grid" aria-labelledby="facts-title">
+      <div class="block__side">
+        <h2 id="facts-title" class="label">What you get</h2>
+      </div>
+      <ol class="block__body facts">
+        <li>
+          <span class="num">01</span>
+          <h3>Offline first</h3>
+          <p>Writes go to the local database and the log right away. Nothing waits for a network.</p>
+        </li>
+        <li>
+          <span class="num">02</span>
+          <h3>No server</h3>
+          <p>Devices find each other with mDNS on the same network, or meet through a relay when they can't.</p>
+        </li>
+        <li>
+          <span class="num">03</span>
+          <h3>Paired, not shared</h3>
+          <p>A new device joins by scanning a QR code from one it trusts, signed with its own key.</p>
+        </li>
+        <li>
+          <span class="num">04</span>
+          <h3>Your tables stay yours</h3>
+          <p>Ahenk logs and orders changes. Your app decides how each table applies them.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="status grid" aria-labelledby="status-title">
+      <h2 id="status-title" class="label">Status</h2>
+      <p class="status__text">
+        Ahenk 0.1 is being repaired in the open. Clock, access and merge fixes are on an open branch, and the docs mark
+        every behaviour they change.
+      </p>
+      <p class="status__link"><a href="/docs/status">Project status</a></p>
+    </section>
+  </main>
+</Base>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? '');
+        button.textContent = 'Copied';
+      } catch {
+        button.textContent = 'Press ⌘C';
+      }
+      setTimeout(() => (button.textContent = 'Copy'), 1600);
+    });
+  });
+</script>
+
+<style>
+  .hero__mark {
+    grid-column: 1 / -1;
+  }
+
+  .intro {
+    margin-top: clamp(40px, 5vw, 72px);
+    padding-top: 16px;
+    border-top: 1px solid var(--rule-strong);
+    row-gap: 40px;
+    align-items: start;
+  }
+  .intro__name {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .intro__gloss {
+    font-size: 15px;
+    color: var(--muted);
+    max-width: 18em;
+  }
+  .intro__pitch p {
+    margin: 0;
+    font-size: 20px;
+    line-height: 1.42;
+    letter-spacing: -0.01em;
+    text-wrap: pretty;
+  }
+  .intro__pitch .intro__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 28px;
+  }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    height: 40px;
+    padding: 0 16px;
+    border: 1px solid var(--ink);
+    font-size: 15px;
+    text-decoration: none;
+    transition:
+      background var(--t-ui) var(--ease-out),
+      color var(--t-ui) var(--ease-out);
+  }
+  .button:hover {
+    background: var(--paper-2);
+  }
+  .button--solid {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .button--solid:hover {
+    background: var(--ink-2);
+  }
+
+  .contents {
+    grid-column: 3 / span 2;
+  }
+  .contents ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .contents li {
+    border-bottom: 1px solid var(--rule);
+  }
+  .contents li:first-child {
+    border-top: 1px solid var(--rule);
+  }
+  .contents a {
+    display: grid;
+    grid-template-columns: 40px 1fr auto;
+    gap: 12px;
+    padding: 9px 0 10px;
+    text-decoration: none;
+  }
+  .contents a > .num {
+    padding-top: 2px;
+  }
+  .contents__title {
+    display: block;
+    font-size: 16px;
+    transition: transform var(--t-ui) var(--ease-out);
+  }
+  .contents__desc {
+    display: block;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--muted);
+    max-width: 34em;
+  }
+  .contents__time {
+    color: var(--muted);
+    padding-top: 2px;
+  }
+  .contents a:hover .contents__title {
+    transform: translateX(4px);
+  }
+
+  .block {
+    margin-top: var(--section-gap);
+    padding-top: 16px;
+    border-top: 1px solid var(--rule-strong);
+    row-gap: 24px;
+    align-items: start;
+  }
+  .block__side h2 {
+    margin: 0 0 12px;
+    font-weight: 400;
+  }
+  .block__side p {
+    margin: 0 0 12px;
+    font-size: 15px;
+    color: var(--ink-2);
+    max-width: 22em;
+  }
+  .block__body {
+    grid-column: 2 / span 3;
+    min-width: 0;
+  }
+
+  .install {
+    position: relative;
+  }
+  .install__code {
+    margin: 0;
+    padding: 28px 24px;
+    background: var(--code-bg);
+    font-size: clamp(15px, 1.5vw, 22px);
+    line-height: 1.5;
+    overflow-x: auto;
+  }
+  .copy-inline {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--rule-strong);
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  .merge {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: var(--col-gap);
+  }
+  .merge__col h3 {
+    margin: 0 0 8px;
+    font-weight: 400;
+  }
+  .merge__col ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--rule);
+  }
+  .merge__col li {
+    display: grid;
+    gap: 2px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: 15px;
+  }
+  .merge__col b {
+    font-weight: 500;
+  }
+  .merge__col .num {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .merge__val {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--ink-2);
+    min-height: 1em;
+  }
+  .merge__from {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-left: 6px;
+  }
+  .merge__col--result {
+    padding-left: var(--col-gap);
+    border-left: 1px solid var(--rule-strong);
+  }
+  .merge__col--result li.is-lost {
+    color: var(--muted);
+  }
+  .merge__col--result li.is-lost .merge__val {
+    text-decoration: line-through;
+    color: var(--muted);
+  }
+
+  .facts {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--col-gap);
+  }
+  .facts li {
+    display: grid;
+    grid-template-columns: 40px 1fr;
+    align-content: start;
+    padding: 14px 0 22px;
+    border-top: 1px solid var(--rule);
+  }
+  .facts .num {
+    color: var(--muted);
+    padding-top: 6px;
+  }
+  .facts h3 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+  .facts p {
+    grid-column: 2;
+    margin: 6px 0 0;
+    color: var(--ink-2);
+    max-width: 26em;
+  }
+
+  .status {
+    margin-top: var(--section-gap);
+    padding-block: 16px 0;
+    border-top: 1px solid var(--rule-strong);
+    row-gap: 12px;
+  }
+  .status h2 {
+    margin: 0;
+    font-weight: 400;
+  }
+  .status__text {
+    grid-column: 2 / span 2;
+    margin: 0;
+    font-size: clamp(22px, 2.2vw, 30px);
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  .status__link {
+    margin: 0;
+    justify-self: end;
+    align-self: end;
+  }
+
+  @media (max-width: 1099px) {
+    .intro__name {
+      grid-column: 1 / -1;
+    }
+    .intro__pitch {
+      grid-column: 1 / span 2;
+    }
+    .contents {
+      grid-column: 3 / span 2;
+    }
+    .merge {
+      grid-template-columns: 1fr 1fr;
+      row-gap: 32px;
+    }
+    .merge__col--result {
+      grid-column: 1 / -1;
+      padding-left: 0;
+      border-left: 0;
+    }
+  }
+
+  @media (max-width: 899px) {
+    .intro__pitch,
+    .contents,
+    .block__side,
+    .block__body,
+    .status h2,
+    .status__text,
+    .status__link {
+      grid-column: 1 / -1;
+    }
+    .status__link {
+      justify-self: start;
+    }
+  }
+
+  @media (max-width: 599px) {
+    .intro__pitch p {
+      font-size: 18px;
+    }
+    .merge,
+    .facts {
+      grid-template-columns: 1fr;
+    }
+    .contents__time {
+      display: none;
+    }
+    .contents a {
+      grid-template-columns: 32px 1fr;
+    }
+  }
+</style>
