@@ -51,7 +51,7 @@ pub async fn list(json: bool, config: &Config) -> CliResult<()> {
     Ok(())
 }
 
-pub async fn add(multiaddr: &str, config: &Config) -> CliResult<()> {
+pub async fn add(multiaddr: &str, _config: &Config) -> CliResult<()> {
     output::step(&format!("Adding peer: {}", multiaddr));
 
     output::warning("Direct peer addition requires IPC communication with the running daemon");

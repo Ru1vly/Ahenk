@@ -1,7 +1,7 @@
 use crate::cli::errors::{CliError, CliResult};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -114,6 +114,11 @@ impl Config {
         dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".nexus")
+    }
+
+    /// Path of this device's long-term Ed25519 identity key
+    pub fn device_key_path() -> PathBuf {
+        Self::nexus_dir().join("device.key")
     }
 
     /// Get the PID file path
@@ -320,9 +325,9 @@ impl Config {
 
     /// Expand paths with ~ to full paths
     pub fn expand_path(path: &str) -> String {
-        if path.starts_with("~/") {
+        if let Some(rest) = path.strip_prefix("~/") {
             if let Some(home) = dirs::home_dir() {
-                return home.join(&path[2..]).to_string_lossy().to_string();
+                return home.join(rest).to_string_lossy().to_string();
             }
         }
         path.to_string()

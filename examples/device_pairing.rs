@@ -141,7 +141,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         &conn,
         "demo_user".to_string(),
         "demo@example.com".to_string(),
-        "password123".to_string(),
+        "correct-horse-battery".to_string(),
     )?;
 
     // Update the user_id in our workflow (in real app, this would already match)
@@ -162,7 +162,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     )?;
 
     // Validate and authorize
-    let result = authorizer.authorize_device(&conn, &auth_response, &new_device_keypair)?;
+    let result = authorizer.authorize_device(&conn, &auth_response)?;
 
     // ========================================================================
     // STEP 6: DISPLAY RESULT
@@ -170,16 +170,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     println!("\n\n═══ Authorization Result ═══\n");
 
     match result {
-        AuthResult::Success {
-            device_id,
-            user_id,
-            sync_key,
-        } => {
+        AuthResult::Success { device_id, user_id } => {
             println!("✅ AUTHORIZATION SUCCESSFUL!\n");
             println!("   New Device Added to Account:");
             println!("   ├─ Device ID: {}", device_id);
             println!("   ├─ User ID: {}", user_id);
-            println!("   ├─ Sync Key: {} bytes", sync_key.len());
             println!("   └─ Device Type: {}", device_type);
 
             // Verify device was added to database
@@ -229,7 +224,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     println!("   ✓ One-time use challenges");
     println!("   ✓ Nonce-based challenge-response");
     println!("   ✓ Public key verification");
-    println!("   ✓ Shared sync key generation");
+    println!("   ✓ Single-use challenge, bound to both device keys");
     println!("   ✓ Peer ID authentication");
 
     println!("\n📊 Pairing Session Statistics:");

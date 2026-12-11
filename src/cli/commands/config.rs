@@ -89,7 +89,7 @@ pub async fn edit(config: &Config) -> CliResult<()> {
     let status = Command::new(&editor)
         .arg(&config_path)
         .status()
-        .map_err(|e| CliError::IoError(e))?;
+        .map_err(CliError::IoError)?;
 
     if !status.success() {
         return Err(CliError::Other("Editor exited with error".to_string()));

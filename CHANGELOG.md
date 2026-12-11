@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Sync now runs over a point-to-point request/response protocol instead of
+  broadcasting every operation on a shared gossip topic. A device only talks
+  to devices it paired with, for the same user, and only sends that user's
+  operations. Unpaired peers are disconnected.
+- The oplog records which user each operation belongs to (migration 2).
+- Pairing responses are signed over every field with a domain-separated
+  payload, bound to the device's libp2p peer id, single use, and valid for
+  at most 15 minutes. Both devices store each other as trusted.
+- Remote operations are validated (table name, op type, JSON object with an
+  `id`, size limit) and rejected if more than 5 minutes in the future.
+- Login no longer reveals whether a username exists through timing.
+- The FFI layer no longer panics on null or invalid strings and never
+  returns password hashes; Tauri commands return `PublicUser`.
+- The CLI keeps one device key (`~/.nexus/device.key`, mode 0600) instead
+  of a new identity on every start, and refuses PID files that would signal
+  a process group.
+- The database file is created with owner-only permissions on Unix.
+
+### Fixed
+- Windows builds no longer need a system SQLite: SQLite is now bundled.
+  Foreign key enforcement is set explicitly at open, so it is the same on
+  every SQLite build.
+- Clippy on nightly no longer fails on the network behaviour derive.
+- Hybrid logical clock timestamps overflowed to negative values from late
+  2027. The clock now packs 48 bits of milliseconds and a 16-bit counter.
+- `merge` now resolves conflicts (last writer wins per record) and reports
+  which operations won.
+- Sync data received from peers was never merged, and sync requests were
+  never answered.
+- With relays disabled the relay client panicked on first poll.
+- The queue behind `drain_remote_changes` is capped at 10,000 entries, so a
+  long-running daemon that never drains it no longer grows without bound.
+- `ahenk-cli start --daemon` forked a running async runtime; it now starts a
+  detached copy of itself.
+- Migrations run inside a savepoint, so a failed migration leaves no
+  partial schema.
+
+### Changed
+- `SyncMessage::RequestSync` carries a version vector (`known`) instead of
+  `since_timestamp`; `SyncData` has a `more` flag; new `Ack` and `Denied`.
+- `AuthResult::Success` no longer has `sync_key`;
+  `AuthorizerWorkflow::authorize_device` no longer takes the new device's
+  keypair; new `NewDeviceWorkflow::complete_pairing`.
+- `SyncManager::request_sync` takes no arguments; new `listen_on`,
+  `listeners`, `dial`, `drain_remote_changes`, `is_online`.
+- `merge` returns a `MergeReport`; new `merge_for_user`.
+- libp2p features trimmed from `full` to what is used; `async-std` removed;
+  `ratatui` and `crossterm` only build with the `cli` feature; `Cargo.lock`
+  is committed.
+- Dependencies upgraded to clear every `cargo audit` vulnerability (19 before,
+  0 after): libp2p 0.57, rusqlite 0.44, ratatui 0.30, crossterm 0.29,
+  indicatif 0.18. Two "unmaintained" warnings remain (`chrono`, and `paste`
+  pulled in by libp2p's network watcher).
+
 ## [0.1.0] - 2024-10-22
 
 ### Added

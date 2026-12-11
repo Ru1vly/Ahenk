@@ -1,4 +1,4 @@
-use ahenk::cli::{commands, config::Config, errors::CliResult, output};
+use ahenk::cli::{commands, config::Config, output};
 use clap::{Parser, Subcommand};
 use std::process;
 
@@ -239,14 +239,12 @@ async fn main() {
     let cli = Cli::parse();
 
     // Initialize logging
-    unsafe {
-        if cli.verbose {
-            std::env::set_var("RUST_LOG", "debug");
-        } else {
-            std::env::set_var("RUST_LOG", "info");
-        }
-    }
-    env_logger::init();
+    // Initialize logging (RUST_LOG still overrides the default level).
+    // Setting environment variables here would be unsound: the async
+    // runtime's worker threads are already running.
+    let default_level = if cli.verbose { "debug" } else { "info" };
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_level))
+        .init();
 
     // Load configuration
     let config = match Config::load(cli.config.as_deref()) {
@@ -283,7 +281,10 @@ async fn main() {
             daemon,
             port,
             config: config_path,
-        } => commands::daemon::start(daemon, port, config_path.as_deref(), &config).await,
+        } => {
+            let config_path = config_path.or_else(|| cli.config.clone());
+            commands::daemon::start(daemon, port, config_path.as_deref(), &config).await
+        }
         Commands::Stop => commands::daemon::stop(&config).await,
         Commands::Restart { daemon } => commands::daemon::restart(daemon, &config).await,
         Commands::Status { watch, interval } => {

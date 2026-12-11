@@ -2,8 +2,8 @@ use crate::cli::config::Config;
 use crate::cli::errors::{CliError, CliResult};
 use crate::cli::output;
 use crate::db::operations::{delete_device, get_devices_by_user_id, initialize_database};
-use crate::{AuthResult, AuthorizerWorkflow, NewDeviceWorkflow};
-use libp2p::identity::Keypair;
+use crate::logic::sync::load_or_create_keypair;
+use crate::{AuthorizerWorkflow, NewDeviceWorkflow};
 
 /// Detect the current device type based on platform
 fn detect_device_type() -> String {
@@ -86,7 +86,7 @@ pub async fn list(json: bool, config: &Config) -> CliResult<()> {
     Ok(())
 }
 
-pub async fn pair(device_type: &str, name: Option<&str>, config: &Config) -> CliResult<()> {
+pub async fn pair(device_type: &str, _name: Option<&str>, config: &Config) -> CliResult<()> {
     output::step(&format!(
         "Generating pairing QR code for {} device",
         device_type
@@ -106,14 +106,14 @@ pub async fn pair(device_type: &str, name: Option<&str>, config: &Config) -> Cli
         .and_then(|d| uuid::Uuid::parse_str(&d.id).ok())
         .ok_or_else(|| CliError::ConfigError("Device ID not configured".to_string()))?;
 
-    // Generate keypair for this device (in production, this should be stored)
-    let keypair = Keypair::generate_ed25519();
+    // This device's long-term identity key; paired devices trust it
+    let keypair = load_or_create_keypair(&Config::device_key_path())
+        .map_err(|e| CliError::ConfigError(format!("Failed to load device key: {}", e)))?;
 
     // Get network listen address from config
     let listen_addr = format!(
         "/ip4/{}/tcp/{}",
-        config.network.listen_address,
-        config.network.listen_port
+        config.network.listen_address, config.network.listen_port
     );
 
     let mut authorizer = AuthorizerWorkflow::new();
@@ -123,7 +123,7 @@ pub async fn pair(device_type: &str, name: Option<&str>, config: &Config) -> Cli
         .map_err(|e| CliError::AuthError(format!("Failed to generate QR code: {}", e)))?;
 
     output::success("QR Code generated successfully!");
-    output::info(&format!("Valid for: 5 minutes"));
+    output::info("Valid for: 5 minutes");
     output::info(&format!("Device type: {}", device_type));
 
     // Display QR code using qr2term if available
@@ -146,7 +146,7 @@ pub async fn pair(device_type: &str, name: Option<&str>, config: &Config) -> Cli
     Ok(())
 }
 
-pub async fn authorize(code: &str, config: &Config) -> CliResult<()> {
+pub async fn authorize(code: &str, _config: &Config) -> CliResult<()> {
     output::step("Authorizing device with code");
 
     // Scan the QR code data
@@ -159,15 +159,13 @@ pub async fn authorize(code: &str, config: &Config) -> CliResult<()> {
     // Prompt for device information
     output::info("This device will be added to the account");
 
-    // Generate keypair for this new device
-    let new_keypair = Keypair::generate_ed25519();
+    // This device's long-term identity key
+    let new_keypair = load_or_create_keypair(&Config::device_key_path())
+        .map_err(|e| CliError::ConfigError(format!("Failed to load device key: {}", e)))?;
 
     // Create pairing request with detected or default device type
     let device_type = detect_device_type();
-    let device_name = format!(
-        "Device-{}",
-        uuid::Uuid::new_v4().to_string()[..8].to_string()
-    );
+    let device_name = format!("Device-{}", &uuid::Uuid::new_v4().to_string()[..8]);
 
     let auth_response = NewDeviceWorkflow::create_pairing_request(
         &challenge,

@@ -10,13 +10,12 @@
 mod tauri_commands {
     use crate::logic::sync_manager::SyncManager;
     use crate::logic::{login_user, register_user};
-    use crate::models::User;
+    use crate::models::PublicUser;
     use chrono::{DateTime, Utc};
     use rusqlite::Connection;
     use std::sync::Arc;
     use std::sync::Mutex;
     use tauri::State;
-    use uuid::Uuid;
 
     /// Database connection wrapper for Tauri state management
     ///
@@ -47,9 +46,11 @@ mod tauri_commands {
         email: String,
         password: String,
         conn: State<DbConnection>,
-    ) -> Result<User, String> {
-        let mut db = conn.0.lock().map_err(|e| e.to_string())?;
-        register_user(&mut db, username, email, password).map_err(|e| e.to_string())
+    ) -> Result<PublicUser, String> {
+        let db = conn.0.lock().map_err(|e| e.to_string())?;
+        register_user(&db, username, email, password)
+            .map(PublicUser::from)
+            .map_err(|e| e.to_string())
     }
 
     /// Authenticate a user
@@ -62,9 +63,11 @@ mod tauri_commands {
         username: String,
         password: String,
         conn: State<DbConnection>,
-    ) -> Result<User, String> {
+    ) -> Result<PublicUser, String> {
         let db = conn.0.lock().map_err(|e| e.to_string())?;
-        login_user(&db, &username, &password).map_err(|e| e.to_string())
+        login_user(&db, &username, &password)
+            .map(PublicUser::from)
+            .map_err(|e| e.to_string())
     }
 
     // ============================================================================
@@ -87,28 +90,22 @@ mod tauri_commands {
             sync_manager.get_last_sync_time(),
             sync_manager.get_connected_peers(),
             sync_manager.get_pending_changes_count(),
-            sync_manager.is_online,
+            sync_manager.is_online(),
         ))
     }
 
-    /// Request immediate synchronization with peers
+    /// Request immediate synchronization with connected paired devices.
     ///
-    /// # Arguments
-    /// * `user_id` - User UUID
+    /// The sync manager only ever syncs the user it was created for.
     #[tauri::command]
     pub fn ahenk_request_sync(
-        user_id: String,
         sync_manager_state: tauri::State<Arc<Mutex<SyncManager>>>,
     ) -> Result<(), String> {
         let mut sync_manager = sync_manager_state
             .inner()
             .lock()
             .map_err(|e| e.to_string())?;
-        let _user_uuid = Uuid::parse_str(&user_id).map_err(|e| e.to_string())?;
-
-        // Request sync from last known time or epoch
-        let since = sync_manager.get_last_sync_time().unwrap_or_else(Utc::now);
-        sync_manager.request_sync(since).map_err(|e| e.to_string())
+        sync_manager.request_sync().map_err(|e| e.to_string())
     }
 
     /// Set device online/offline status

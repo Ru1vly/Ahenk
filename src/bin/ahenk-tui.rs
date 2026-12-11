@@ -18,7 +18,7 @@ use rusqlite::Connection;
 use std::{
     error::Error,
     fs::File,
-    io::{self, BufRead, BufReader, Seek, SeekFrom},
+    io::{self, BufRead, BufReader},
     path::Path,
     time::{Duration, Instant},
 };
@@ -35,72 +35,53 @@ enum TabItem {
     Help = 6,
 }
 
-impl TabItem {
-    fn from_index(index: usize) -> Self {
-        match index {
-            0 => TabItem::Dashboard,
-            1 => TabItem::Peers,
-            2 => TabItem::Devices,
-            3 => TabItem::OpLog,
-            4 => TabItem::DbQuery,
-            5 => TabItem::LogViewer,
-            _ => TabItem::Help,
-        }
-    }
-}
-
 /// Input mode for active text fields
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum InputMode {
     Normal,
     EditingQuery,
     EditingAddPeer,
-    EditingPairDevice,
-    EditingAuthorizeDevice,
 }
 
 struct App {
     config: Config,
     active_tab: TabItem,
     input_mode: InputMode,
-    
+
     // Status metrics
     daemon_running: bool,
     daemon_pid: Option<i32>,
     daemon_uptime: Option<u64>,
     db_size_bytes: u64,
-    
+
     // Loaded lists
     peers: Vec<Vec<String>>,
     devices: Vec<Vec<String>>,
     oplog_entries: Vec<Vec<String>>,
-    
+
     // SQL Query State
     query_input: String,
     query_error: Option<String>,
     query_results: Vec<Vec<String>>,
     query_headers: Vec<String>,
-    
+
     // Input prompts for dialogs
     generic_input: String,
     info_message: Option<String>,
     error_message: Option<String>,
     show_dialog: bool,
-    
+
     // Logs State
     log_lines: Vec<String>,
     log_scroll: usize,
-    
+
     last_refresh: Instant,
 }
 
 impl App {
     fn new(config: Config) -> Self {
         let db_path = config.db_path();
-        let db_size = Path::new(&db_path)
-            .metadata()
-            .map(|m| m.len())
-            .unwrap_or(0);
+        let db_size = Path::new(&db_path).metadata().map(|m| m.len()).unwrap_or(0);
 
         Self {
             config,
@@ -138,12 +119,9 @@ impl App {
         self.daemon_running = daemon_utils::is_running(&pid_file);
         self.daemon_pid = daemon_utils::get_pid(&pid_file).ok();
         self.daemon_uptime = daemon_utils::get_uptime(&pid_file).ok();
-        
+
         let db_path = self.config.db_path();
-        self.db_size_bytes = Path::new(&db_path)
-            .metadata()
-            .map(|m| m.len())
-            .unwrap_or(0);
+        self.db_size_bytes = Path::new(&db_path).metadata().map(|m| m.len()).unwrap_or(0);
     }
 
     fn refresh_data(&mut self) {
@@ -154,9 +132,14 @@ impl App {
         };
 
         // Load peers
-        if let Ok(mut stmt) = conn.prepare("SELECT peer_id, multiaddr, last_seen FROM peers ORDER BY last_seen DESC") {
+        if let Ok(mut stmt) =
+            conn.prepare("SELECT peer_id, multiaddr, last_seen FROM peers ORDER BY last_seen DESC")
+        {
             let peer_rows = stmt.query_map([], |row| {
-                let last_seen_val = row.get::<_, Option<i64>>(2).ok().flatten()
+                let last_seen_val = row
+                    .get::<_, Option<i64>>(2)
+                    .ok()
+                    .flatten()
                     .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
                     .map(|dt| dt.to_rfc3339())
                     .unwrap_or_else(|| "Never".to_string());
@@ -172,9 +155,14 @@ impl App {
         }
 
         // Load devices
-        if let Ok(mut stmt) = conn.prepare("SELECT device_id, device_type, device_name, authorized_at FROM devices") {
+        if let Ok(mut stmt) =
+            conn.prepare("SELECT device_id, device_type, device_name, authorized_at FROM devices")
+        {
             let device_rows = stmt.query_map([], |row| {
-                let authorized_at_val = row.get::<_, Option<i64>>(3).ok().flatten()
+                let authorized_at_val = row
+                    .get::<_, Option<i64>>(3)
+                    .ok()
+                    .flatten()
                     .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
                     .map(|dt| dt.to_rfc3339())
                     .unwrap_or_else(|| "N/A".to_string());
@@ -191,7 +179,9 @@ impl App {
         }
 
         // Load oplog
-        if let Ok(mut stmt) = conn.prepare("SELECT id, table_name, op_type, timestamp FROM oplog ORDER BY timestamp DESC LIMIT 50") {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, table_name, op_type, timestamp FROM oplog ORDER BY timestamp DESC LIMIT 50",
+        ) {
             let oplog_rows = stmt.query_map([], |row| {
                 Ok(vec![
                     row.get::<_, i64>(0).unwrap_or_default().to_string(),
@@ -226,12 +216,13 @@ impl App {
         };
 
         let col_count = stmt.column_count();
-        self.query_headers = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        self.query_headers = stmt.column_names().map(|s| s.to_string()).collect();
 
         let rows = stmt.query_map([], |row| {
             let mut val_strings = Vec::new();
             for i in 0..col_count {
-                let v = row.get::<_, Option<String>>(i)
+                let v = row
+                    .get::<_, Option<String>>(i)
                     .unwrap_or(None)
                     .unwrap_or_else(|| "NULL".to_string());
                 val_strings.push(v);
@@ -261,8 +252,12 @@ impl App {
         if let Ok(file) = File::open(path) {
             let reader = BufReader::new(file);
             // Read last 100 lines
-            let lines: Vec<String> = reader.lines().filter_map(|l| l.ok()).collect();
-            let start = if lines.len() > 100 { lines.len() - 100 } else { 0 };
+            let lines: Vec<String> = reader.lines().map_while(Result::ok).collect();
+            let start = if lines.len() > 100 {
+                lines.len() - 100
+            } else {
+                0
+            };
             self.log_lines = lines[start..].to_vec();
         }
     }
@@ -272,7 +267,7 @@ impl App {
         if multiaddr.is_empty() {
             return;
         }
-        
+
         let conn = match self.open_db() {
             Ok(c) => c,
             Err(e) => {
@@ -356,7 +351,9 @@ fn run_app<B: ratatui::backend::Backend>(
             }
         }
 
-        terminal.draw(|f| ui(f, app))?;
+        terminal
+            .draw(|f| ui(f, app))
+            .map_err(|e| io::Error::other(e.to_string()))?;
 
         if event::poll(Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
@@ -399,7 +396,7 @@ fn handle_normal_input(key: KeyEvent, app: &mut App) -> bool {
             app.read_logs();
         }
         KeyCode::F(7) => app.active_tab = TabItem::Help,
-        
+
         // Refresh manually
         KeyCode::Char('r') => {
             app.refresh_data();
@@ -420,10 +417,11 @@ fn handle_normal_input(key: KeyEvent, app: &mut App) -> bool {
                 app.log_scroll -= 1;
             }
         }
-        KeyCode::Down if app.active_tab == TabItem::LogViewer => {
-            if app.log_scroll < app.log_lines.len().saturating_sub(10) {
-                app.log_scroll += 1;
-            }
+        KeyCode::Down
+            if app.active_tab == TabItem::LogViewer
+                && app.log_scroll < app.log_lines.len().saturating_sub(10) =>
+        {
+            app.log_scroll += 1;
         }
 
         _ => {}
@@ -472,8 +470,8 @@ fn handle_dialog_input(key: KeyEvent, app: &mut App) {
 }
 
 fn ui(f: &mut ratatui::Frame, app: &App) {
-    let size = f.size();
-    
+    let size = f.area();
+
     // Base layout: Header, Main Area, Footer/Status Bar
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -494,9 +492,13 @@ fn ui(f: &mut ratatui::Frame, app: &App) {
         " F6 Log Viewer ",
         " F7 Help ",
     ];
-    
+
     let tabs = Tabs::new(titles)
-        .block(Block::default().borders(Borders::BOTTOM).title(" Ahenk Sync Engine TUI "))
+        .block(
+            Block::default()
+                .borders(Borders::BOTTOM)
+                .title(" Ahenk Sync Engine TUI "),
+        )
         .select(app.active_tab as usize)
         .style(Style::default().fg(Color::Cyan))
         .highlight_style(
@@ -525,8 +527,8 @@ fn ui(f: &mut ratatui::Frame, app: &App) {
         app.config.db_path(),
         (app.db_size_bytes as f64) / (1024.0 * 1024.0)
     );
-    let footer = Paragraph::new(status_text)
-        .style(Style::default().bg(Color::DarkGray).fg(Color::White));
+    let footer =
+        Paragraph::new(status_text).style(Style::default().bg(Color::DarkGray).fg(Color::White));
     f.render_widget(footer, chunks[2]);
 
     // Render dialog or message boxes overlays if necessary
@@ -552,9 +554,19 @@ fn render_dashboard(f: &mut ratatui::Frame, area: Rect, app: &App) {
   CROSS-PLATFORM P2P DATABASE SYNCHRONIZATION
     "#;
 
-    let user_name = app.config.user.as_ref().map(|u| u.name.as_str()).unwrap_or("Unregistered");
-    let user_email = app.config.user.as_ref().map(|u| u.email.as_str()).unwrap_or("N/A");
-    
+    let user_name = app
+        .config
+        .user
+        .as_ref()
+        .map(|u| u.name.as_str())
+        .unwrap_or("Unregistered");
+    let user_email = app
+        .config
+        .user
+        .as_ref()
+        .map(|u| u.email.as_str())
+        .unwrap_or("N/A");
+
     let left_text = format!(
         "{}\n\nUser Profile:\n  Name: {}\n  Email: {}\n\nSystem Metrics:\n  Daemon status: {}\n  Uptime: {}\n  Database size: {} bytes",
         logo,
@@ -584,15 +596,23 @@ fn render_dashboard(f: &mut ratatui::Frame, area: Rect, app: &App) {
     );
 
     let right_panel = Paragraph::new(right_text)
-        .block(Block::default().borders(Borders::ALL).title(" P2P / Network Settings "))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" P2P / Network Settings "),
+        )
         .style(Style::default().fg(Color::Yellow));
     f.render_widget(right_panel, chunks[1]);
 }
 
 fn render_peers(f: &mut ratatui::Frame, area: Rect, app: &App) {
-    let header_cells = ["Peer ID", "Multiaddress", "Last Seen"]
-        .iter()
-        .map(|h| Cell::from(*h).style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+    let header_cells = ["Peer ID", "Multiaddress", "Last Seen"].iter().map(|h| {
+        Cell::from(*h).style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )
+    });
     let header = Row::new(header_cells).height(1).bottom_margin(1);
 
     let rows = app.peers.iter().map(|peer| {
@@ -609,15 +629,25 @@ fn render_peers(f: &mut ratatui::Frame, area: Rect, app: &App) {
         ],
     )
     .header(header)
-    .block(Block::default().borders(Borders::ALL).title(" Connected Peers [Press 'a' to add a peer] "));
-    
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Connected Peers [Press 'a' to add a peer] "),
+    );
+
     f.render_widget(table, area);
 }
 
 fn render_devices(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let header_cells = ["Device ID", "Type", "Name", "Authorized At"]
         .iter()
-        .map(|h| Cell::from(*h).style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+        .map(|h| {
+            Cell::from(*h).style(
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )
+        });
     let header = Row::new(header_cells).height(1).bottom_margin(1);
 
     let rows = app.devices.iter().map(|dev| {
@@ -635,15 +665,25 @@ fn render_devices(f: &mut ratatui::Frame, area: Rect, app: &App) {
         ],
     )
     .header(header)
-    .block(Block::default().borders(Borders::ALL).title(" Authorized Devices "));
-    
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Authorized Devices "),
+    );
+
     f.render_widget(table, area);
 }
 
 fn render_oplog(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let header_cells = ["Op ID", "Table", "Operation", "Timestamp"]
         .iter()
-        .map(|h| Cell::from(*h).style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+        .map(|h| {
+            Cell::from(*h).style(
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )
+        });
     let header = Row::new(header_cells).height(1).bottom_margin(1);
 
     let rows = app.oplog_entries.iter().map(|entry| {
@@ -661,8 +701,12 @@ fn render_oplog(f: &mut ratatui::Frame, area: Rect, app: &App) {
         ],
     )
     .header(header)
-    .block(Block::default().borders(Borders::ALL).title(" Recent Operation Logs (OpLog) "));
-    
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Recent Operation Logs (OpLog) "),
+    );
+
     f.render_widget(table, area);
 }
 
@@ -675,27 +719,34 @@ fn render_query_pane(f: &mut ratatui::Frame, area: Rect, app: &App) {
         ])
         .split(area);
 
-    let query_box = Paragraph::new(app.query_input.as_str())
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" SQL Query Prompt [Press Enter to run query, Esc to exit editing] ")
-                .border_style(if app.input_mode == InputMode::EditingQuery {
-                    Style::default().fg(Color::Green)
-                } else {
-                    Style::default()
-                }),
-        );
+    let query_box = Paragraph::new(app.query_input.as_str()).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" SQL Query Prompt [Press Enter to run query, Esc to exit editing] ")
+            .border_style(if app.input_mode == InputMode::EditingQuery {
+                Style::default().fg(Color::Green)
+            } else {
+                Style::default()
+            }),
+    );
     f.render_widget(query_box, chunks[0]);
 
     if let Some(err) = &app.query_error {
         let error_msg = Paragraph::new(err.as_str())
-            .block(Block::default().borders(Borders::ALL).title(" Query Error "))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" Query Error "),
+            )
             .style(Style::default().fg(Color::Red));
         f.render_widget(error_msg, chunks[1]);
     } else {
         let header_cells = app.query_headers.iter().map(|h| {
-            Cell::from(h.as_str()).style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+            Cell::from(h.as_str()).style(
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )
         });
         let header = Row::new(header_cells).height(1).bottom_margin(1);
 
@@ -710,12 +761,15 @@ fn render_query_pane(f: &mut ratatui::Frame, area: Rect, app: &App) {
         } else {
             100 / app.query_headers.len()
         };
-        let constraints = vec![Constraint::Percentage(col_width_pct as u16); app.query_headers.len()];
+        let constraints =
+            vec![Constraint::Percentage(col_width_pct as u16); app.query_headers.len()];
 
-        let table = Table::new(rows, constraints)
-            .header(header)
-            .block(Block::default().borders(Borders::ALL).title(" SQL Results "));
-        
+        let table = Table::new(rows, constraints).header(header).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" SQL Results "),
+        );
+
         f.render_widget(table, chunks[1]);
     }
 }
@@ -725,9 +779,10 @@ fn render_log_viewer(f: &mut ratatui::Frame, area: Rect, app: &App) {
         " Live Tail: {} [Press Up/Down keys to scroll] ",
         app.config.logging.file
     );
-    
+
     // Filter and colorize log levels
-    let display_lines: Vec<Line> = app.log_lines
+    let display_lines: Vec<Line> = app
+        .log_lines
         .iter()
         .skip(app.log_scroll)
         .map(|line| {
@@ -745,8 +800,8 @@ fn render_log_viewer(f: &mut ratatui::Frame, area: Rect, app: &App) {
         })
         .collect();
 
-    let logs = Paragraph::new(display_lines)
-        .block(Block::default().borders(Borders::ALL).title(title));
+    let logs =
+        Paragraph::new(display_lines).block(Block::default().borders(Borders::ALL).title(title));
     f.render_widget(logs, area);
 }
 
@@ -783,28 +838,32 @@ fn render_help(f: &mut ratatui::Frame, area: Rect) {
     "#;
 
     let panel = Paragraph::new(help_text)
-        .block(Block::default().borders(Borders::ALL).title(" Controls & Help "))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Controls & Help "),
+        )
         .style(Style::default().fg(Color::White));
     f.render_widget(panel, area);
 }
 
 fn render_dialog(f: &mut ratatui::Frame, app: &App) {
-    let size = f.size();
-    
+    let size = f.area();
+
     // Draw background block to cover main area
     let block = Block::default()
         .title(" Add Multiaddress Peer ")
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::Green));
-        
+
     let area = centered_rect(60, 20, size);
     f.render_widget(Clear, area); // Clears the background
-    
+
     let dialog_text = format!(
         "\nEnter Peer Multiaddress:\n(e.g., /ip4/127.0.0.1/tcp/49293/p2p/Qm...)\n\n> {}\n\n[Press Enter to confirm, Esc to close]",
         app.generic_input
     );
-    
+
     let paragraph = Paragraph::new(dialog_text)
         .block(block)
         .style(Style::default().fg(Color::White));

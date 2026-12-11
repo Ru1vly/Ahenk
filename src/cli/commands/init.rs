@@ -4,7 +4,6 @@ use crate::cli::output;
 use crate::db::operations::initialize_database;
 use crate::logic;
 use std::fs;
-use uuid::Uuid;
 
 pub async fn execute(
     db_path: Option<&str>,
@@ -27,7 +26,7 @@ pub async fn execute(
 
     // Create parent directory if needed
     if let Some(parent) = std::path::Path::new(&db_path_expanded).parent() {
-        fs::create_dir_all(parent).map_err(|e| CliError::IoError(e))?;
+        fs::create_dir_all(parent).map_err(CliError::IoError)?;
     }
 
     // Initialize database
@@ -44,11 +43,11 @@ pub async fn execute(
         let pass = if let Some(p) = password {
             p.to_string()
         } else {
-            rpassword::prompt_password("Password: ").map_err(|e| CliError::IoError(e))?
+            rpassword::prompt_password("Password: ").map_err(CliError::IoError)?
         };
 
         let user_obj = logic::register_user(&conn, user.to_string(), mail.to_string(), pass)
-            .map_err(|e| CliError::DatabaseError(e))?;
+            .map_err(CliError::DatabaseError)?;
 
         output::success(&format!("User '{}' created ({})", user, user_obj.user_id));
 
@@ -60,7 +59,7 @@ pub async fn execute(
             .unwrap_or_else(|| "cli-device".to_string());
 
         let device = logic::add_device_to_user(&conn, user_obj.user_id, "cli".to_string(), None)
-            .map_err(|e| CliError::DatabaseError(e))?;
+            .map_err(CliError::DatabaseError)?;
 
         output::success(&format!("Device registered ({})", device.device_id));
 
@@ -96,7 +95,7 @@ pub async fn execute(
         output::key_value("User", username.unwrap_or("N/A"));
         output::key_value(
             "Device",
-            &config
+            config
                 .device
                 .as_ref()
                 .map(|d| d.id.as_str())

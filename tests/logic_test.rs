@@ -239,7 +239,7 @@ fn test_generate_device_id() {
 
 #[test]
 fn test_sync_message_encode_decode() {
-    use ahenk::logic::sync::{SyncMessage, decode_sync_message, encode_sync_message};
+    use ahenk::logic::sync::{decode_sync_message, encode_sync_message, SyncMessage};
 
     let user_id = Uuid::new_v4();
     let device_id = Uuid::new_v4();
@@ -268,10 +268,10 @@ fn test_sync_message_encode_decode() {
     }
 
     // Test RequestSync message
-    let timestamp = Utc::now().timestamp();
+    let known = vec![(device_id, 42_i64)];
     let request_msg = SyncMessage::RequestSync {
         user_id,
-        since_timestamp: timestamp,
+        known: known.clone(),
     };
 
     let encoded = encode_sync_message(&request_msg).unwrap();
@@ -280,11 +280,10 @@ fn test_sync_message_encode_decode() {
     match decoded {
         SyncMessage::RequestSync {
             user_id: uid,
-            since_timestamp: ts,
+            known: k,
         } => {
             assert_eq!(uid, user_id);
-            // Allow for small timestamp differences due to serialization
-            assert!((ts - timestamp).abs() < 2);
+            assert_eq!(k, known);
         }
         _ => panic!("Expected RequestSync message"),
     }
