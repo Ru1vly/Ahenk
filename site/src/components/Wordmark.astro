@@ -1,0 +1,99 @@
+---
+/*
+  The pixel wordmark is the site's one big moment, and it explains the library:
+  two partial copies of the word drift in from either side and merge into one
+  complete wordmark, the way two devices' operation logs merge into one state.
+*/
+const GLYPHS: Record<string, string[]> = {
+  A: ['#####', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  H: ['#...#', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  N: ['#...#', '##..#', '##..#', '#.#.#', '#..##', '#..##', '#...#'],
+  K: ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
+};
+const WORD = 'AHENK';
+const W = 5, H = 7, GAP = 1;
+const width = WORD.length * W + (WORD.length - 1) * GAP;
+
+const cells: { x: number; y: number }[] = [];
+[...WORD].forEach((ch, i) => {
+  GLYPHS[ch].forEach((row, y) => {
+    [...row].forEach((c, x) => {
+      if (c === '#') cells.push({ x: i * (W + GAP) + x, y });
+    });
+  });
+});
+
+// Each block lives on device A, device B, or both. Together they hold every block.
+const owner = (x: number, y: number) => (x * 7 + y * 3) % 3; // 0 = A, 1 = B, 2 = both
+const toPath = (list: typeof cells) => list.map(({ x, y }) => `M${x} ${y}h1v1h-1z`).join('');
+const a = toPath(cells.filter(({ x, y }) => owner(x, y) !== 1));
+const b = toPath(cells.filter(({ x, y }) => owner(x, y) !== 0));
+---
+<figure class="wm" aria-label="Ahenk">
+  <svg viewBox={`0 0 ${width} ${H}`} role="img" aria-labelledby="wm-title" shape-rendering="crispEdges">
+    <title id="wm-title">Ahenk</title>
+    <path class="wm__a" d={a} fill="currentColor" />
+    <path class="wm__b" d={b} fill="currentColor" />
+  </svg>
+  <figcaption class="wm__caption" aria-hidden="true">
+    <span class="label">Device A</span>
+    <span class="label">Merged</span>
+    <span class="label">Device B</span>
+  </figcaption>
+</figure>
+
+<style>
+  .wm {
+    margin: 0;
+    padding-block: clamp(20px, 3vw, 40px) 0;
+  }
+  svg {
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+  .wm__a,
+  .wm__b {
+    animation: merge 1400ms var(--ease-out) 200ms both;
+  }
+  .wm__a { --from: -2.6px; }
+  .wm__b { --from: 2.6px; }
+  @keyframes merge {
+    from {
+      transform: translateX(var(--from));
+      opacity: 0.28;
+    }
+    60% {
+      opacity: 0.55;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+  .wm__caption {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 14px;
+  }
+  .wm__caption span {
+    animation: caption 1400ms var(--ease-out) 200ms both;
+  }
+  .wm__caption span:nth-child(2) {
+    animation-name: caption-in;
+  }
+  @keyframes caption {
+    to { opacity: 0.35; }
+  }
+  @keyframes caption-in {
+    from { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wm__a,
+    .wm__b,
+    .wm__caption span {
+      animation: none;
+    }
+  }
+</style>

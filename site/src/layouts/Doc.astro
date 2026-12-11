@@ -1,0 +1,169 @@
+---
+import type { MarkdownHeading } from 'astro';
+import Base from './Base.astro';
+import { getOrderedDocs, SECTIONS, REPO, type Doc } from '../lib/nav';
+import '../styles/docs.css';
+
+interface Props {
+  doc: Doc;
+  headings: MarkdownHeading[];
+}
+const { doc, headings } = Astro.props;
+const all = await getOrderedDocs();
+const pos = all.findIndex((d) => d.doc.id === doc.id);
+const { index } = all[pos];
+const prev = all[pos - 1];
+const next = all[pos + 1];
+const total = String(all.length).padStart(2, '0');
+const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
+const words = (doc.body ?? '').split(/\s+/).length;
+const minutes = Math.max(1, Math.round(words / 220));
+const current = doc.id === 'cli' ? 'cli' : doc.id === 'api' ? 'api' : 'docs';
+const editUrl = `${REPO}/edit/main/site/src/content/docs/${doc.id}.md`;
+---
+<Base title={doc.data.title} description={doc.data.description} current={current}>
+  <button slot="menu" class="icon-button bar__menu" type="button" aria-controls="doc-index" aria-expanded="false" data-index-toggle>
+    Index
+  </button>
+
+  <div class="doc grid">
+    <nav class="doc__index" id="doc-index" aria-label="Documentation">
+      <div class="doc__index-inner">
+        {SECTIONS.map((section) => (
+          <section class="index-group">
+            <h2 class="label">{section}</h2>
+            <ol>
+              {all.filter((d) => d.doc.data.section === section).map((d) => (
+                <li>
+                  <a href={`/docs/${d.doc.id}`} aria-current={d.doc.id === doc.id ? 'page' : undefined}>
+                    <span class="num">{d.index}</span>
+                    <span>{d.doc.data.title}</span>
+                  </a>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
+      </div>
+    </nav>
+
+    <main class="doc__main" id="main">
+      <header class="doc__head">
+        <p class="doc__meta">
+          <span class="num">{index} / {total}</span>
+          <span class="label">{doc.data.section}</span>
+          <span class="label">{minutes} min read</span>
+        </p>
+        <h1>{doc.data.title}</h1>
+        <p class="doc__lead">{doc.data.description}</p>
+        {doc.data.changing && (
+          <p class="flag">
+            <span class="flag__tag">Being fixed</span>
+            <span>Parts of this page describe how Ahenk is meant to work once the open fix branch lands. Each changed spot is marked. <a href="/docs/status">See project status</a>.</span>
+          </p>
+        )}
+      </header>
+
+      <article class="prose">
+        <slot />
+      </article>
+
+      <nav class="pager" aria-label="Previous and next">
+        {prev ? (
+          <a class="pager__link" href={`/docs/${prev.doc.id}`} rel="prev">
+            <span class="label">Previous</span>
+            <span class="pager__title"><span class="num">{prev.index}</span> {prev.doc.data.title}</span>
+          </a>
+        ) : <span />}
+        {next && (
+          <a class="pager__link pager__link--next" href={`/docs/${next.doc.id}`} rel="next">
+            <span class="label">Next</span>
+            <span class="pager__title"><span class="num">{next.index}</span> {next.doc.data.title}</span>
+          </a>
+        )}
+      </nav>
+    </main>
+
+    <aside class="doc__aside" aria-label="On this page">
+      <div class="doc__aside-inner">
+        {toc.length > 0 && (
+          <>
+            <h2 class="label">On this page</h2>
+            <ol class="toc">
+              {toc.map((h) => (
+                <li class={`toc__d${h.depth}`}><a href={`#${h.slug}`} data-toc-link={h.slug}>{h.text}</a></li>
+              ))}
+            </ol>
+          </>
+        )}
+        <p class="doc__edit"><a href={editUrl}>Edit this page on GitHub</a></p>
+      </div>
+    </aside>
+  </div>
+</Base>
+
+<script>
+  // Copy buttons on code blocks.
+  document.querySelectorAll<HTMLPreElement>('.prose pre').forEach((pre) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'code-wrap';
+    pre.replaceWith(wrap);
+    wrap.append(pre);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'copy-button';
+    button.textContent = 'Copy';
+    button.setAttribute('aria-label', 'Copy code');
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(pre.innerText.replace(/\n$/, ''));
+        button.textContent = 'Copied';
+        button.dataset.state = 'copied';
+      } catch {
+        button.textContent = 'Press ⌘C';
+      }
+      setTimeout(() => { button.textContent = 'Copy'; delete button.dataset.state; }, 1600);
+    });
+    wrap.append(button);
+  });
+
+  // Anchor links on headings.
+  document.querySelectorAll<HTMLElement>('.prose h2[id], .prose h3[id]').forEach((h) => {
+    const a = document.createElement('a');
+    a.href = `#${h.id}`;
+    a.className = 'anchor';
+    a.setAttribute('aria-label', `Link to ${h.textContent}`);
+    a.textContent = '#';
+    h.append(a);
+  });
+
+  // Highlight the section in view.
+  const links = new Map<string, HTMLAnchorElement>();
+  document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]').forEach((a) => links.set(a.dataset.tocLink!, a));
+  if (links.size) {
+    const visible = new Set<string>();
+    const headings = [...document.querySelectorAll<HTMLElement>('.prose h2[id], .prose h3[id]')];
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((e) => (e.isIntersecting ? visible.add(e.target.id) : visible.delete(e.target.id)));
+      const first = headings.find((h) => visible.has(h.id));
+      if (!first) return;
+      links.forEach((a, id) => a.toggleAttribute('data-active', id === first.id));
+    }, { rootMargin: '-60px 0px -55% 0px' });
+    headings.forEach((h) => observer.observe(h));
+  }
+
+  // Index drawer on small screens.
+  const toggle = document.querySelector<HTMLButtonElement>('[data-index-toggle]');
+  const index = document.getElementById('doc-index');
+  if (toggle && index) {
+    const set = (open: boolean) => {
+      toggle.setAttribute('aria-expanded', String(open));
+      index.toggleAttribute('data-open', open);
+      document.body.style.overflow = open ? 'hidden' : '';
+      toggle.textContent = open ? 'Close' : 'Index';
+    };
+    toggle.addEventListener('click', () => set(toggle.getAttribute('aria-expanded') !== 'true'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') set(false); });
+    index.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('a')) set(false); });
+  }
+</script>
