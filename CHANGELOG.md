@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The database file is created with owner-only permissions on Unix.
 
 ### Fixed
+- Windows builds no longer need a system SQLite: SQLite is now bundled.
+  Foreign key enforcement is set explicitly at open, so it is the same on
+  every SQLite build.
+- Clippy on nightly no longer fails on the network behaviour derive.
 - Hybrid logical clock timestamps overflowed to negative values from late
   2027. The clock now packs 48 bits of milliseconds and a 16-bit counter.
 - `merge` now resolves conflicts (last writer wins per record) and reports
@@ -42,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sync data received from peers was never merged, and sync requests were
   never answered.
 - With relays disabled the relay client panicked on first poll.
+- The queue behind `drain_remote_changes` is capped at 10,000 entries, so a
+  long-running daemon that never drains it no longer grows without bound.
 - `ahenk-cli start --daemon` forked a running async runtime; it now starts a
   detached copy of itself.
 - Migrations run inside a savepoint, so a failed migration leaves no

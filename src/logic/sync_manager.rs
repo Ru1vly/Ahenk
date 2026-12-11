@@ -99,6 +99,9 @@ impl SyncHandle {
     }
 }
 
+/// Most remote changes kept for [`SyncManager::drain_remote_changes`].
+pub const MAX_QUEUED_REMOTE_CHANGES: usize = 10_000;
+
 /// What an outbound request was for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outbound {
@@ -377,6 +380,9 @@ impl SyncManager {
     /// Take the operations received from peers that won their merge since
     /// the last call. The app should apply them to its own tables (a
     /// `delete` means the record should be removed).
+    ///
+    /// At most [`MAX_QUEUED_REMOTE_CHANGES`] are kept between calls; older
+    /// ones are dropped from the queue (they are still in the database).
     pub fn drain_remote_changes(&mut self) -> Vec<OplogEntry> {
         self.remote_changes.drain(..).collect()
     }
@@ -561,6 +567,19 @@ impl SyncManager {
     fn record_merge(&mut self, report: &MergeReport) {
         if !report.applied.is_empty() {
             self.remote_changes.extend(report.applied.iter().cloned());
+            let overflow = self
+                .remote_changes
+                .len()
+                .saturating_sub(MAX_QUEUED_REMOTE_CHANGES);
+            if overflow > 0 {
+                // Nobody is draining: keep memory bounded. The changes are
+                // merged into the database either way.
+                self.remote_changes.drain(..overflow);
+                log::warn!(
+                    "Dropped {} undrained remote changes; call drain_remote_changes",
+                    overflow
+                );
+            }
             self.emit_remote_changes(report);
         }
         self.last_sync_time = Some(Utc::now());
