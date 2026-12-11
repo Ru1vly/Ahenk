@@ -1,34 +1,37 @@
 use crate::cli::config::Config;
-use crate::cli::errors::CliResult;
+use crate::cli::control::{self, ControlRequest, ControlResponse};
+use crate::cli::daemon as daemon_utils;
+use crate::cli::errors::{CliError, CliResult};
 use crate::cli::output;
 
-pub async fn sync(force: bool, _config: &Config) -> CliResult<()> {
-    output::step("Triggering synchronization");
-
-    output::info("Ahenk daemon performs automatic synchronization");
-    output::info("Sync occurs when:");
-    output::info("  • New peers are discovered via mDNS");
-    output::info("  • Periodic sync intervals (configurable)");
-    output::info("  • Data changes are detected");
-
-    if force {
-        output::warning("Manual sync trigger requires IPC with daemon");
-        output::info("Force sync will be available in a future release");
-        output::info("");
-        output::info("Current workaround: Restart the daemon");
-        output::info("  ahenk-cli stop");
-        output::info("  ahenk-cli start --daemon");
+/// Ask the running daemon to pull from every connected paired device now.
+pub async fn sync(_force: bool, _config: &Config) -> CliResult<()> {
+    if !daemon_utils::is_running(&Config::pid_file()) {
+        return Err(CliError::DaemonError(
+            "The sync daemon is not running. Start it with: ahenk-cli start --daemon".to_string(),
+        ));
     }
 
-    output::info("");
-    output::info("To monitor sync activity:");
-    output::info("  ahenk-cli logs --follow");
-    output::info("  ahenk-cli peer list");
-
-    // Future implementation will use IPC to communicate with daemon:
-    // - Send SYNC_NOW message to daemon via Unix socket/Named pipe
-    // - Daemon will trigger immediate sync with all connected peers
-    // - Return sync status (success/failure, peers synced, operations transferred)
-
+    output::step("Asking the daemon to sync now");
+    match control::request(&Config::control_socket_path(), &ControlRequest::Sync).await? {
+        ControlResponse::Synced { peers: 0 } => {
+            output::warning("No paired device is connected right now");
+            output::info("The daemon syncs as soon as one comes online");
+        }
+        ControlResponse::Synced { peers } => {
+            output::success(&format!(
+                "Syncing with {} paired device{}",
+                peers,
+                if peers == 1 { "" } else { "s" }
+            ));
+        }
+        ControlResponse::Error { message } => return Err(CliError::SyncError(message)),
+        other => {
+            return Err(CliError::SyncError(format!(
+                "Unexpected answer from the daemon: {:?}",
+                other
+            )))
+        }
+    }
     Ok(())
 }

@@ -3,6 +3,8 @@ pub mod commands;
 #[cfg(feature = "cli")]
 pub mod config;
 #[cfg(feature = "cli")]
+pub mod control;
+#[cfg(feature = "cli")]
 pub mod daemon;
 #[cfg(feature = "cli")]
 pub mod errors;

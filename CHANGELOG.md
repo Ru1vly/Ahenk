@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `SyncManager::handle()` returns a `SyncHandle` that can ask a running
+  manager for its `SyncStatus`, to sync now, or to stop, from another task.
+- The CLI daemon listens on an owner-only control socket
+  (`~/.nexus/daemon.sock`). `ahenk-cli sync` now triggers a sync,
+  `ahenk-cli status` shows live peers and pending changes, and
+  `ahenk-cli stop` shuts the daemon down cleanly.
+
 ### Security
 - Sync now runs over a point-to-point request/response protocol instead of
   broadcasting every operation on a shared gossip topic. A device only talks

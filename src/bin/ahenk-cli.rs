@@ -79,10 +79,10 @@ enum Commands {
         interval: u64,
     },
 
-    /// Trigger a sync now
+    /// Ask the running daemon to sync with connected paired devices now
     Sync {
-        /// Force full sync
-        #[arg(short, long)]
+        /// Kept for compatibility: every sync already pulls everything missing
+        #[arg(short, long, hide = true)]
         force: bool,
     },
 

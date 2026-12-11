@@ -62,6 +62,10 @@ in place of the intended one. Keep it on screen only while pairing.
 
 - The SQLite database, its WAL/SHM files and the device key are created
   readable only by their owner on Unix.
+- The CLI daemon's control socket (`~/.nexus/daemon.sock`) is created
+  owner-only, and the daemon also refuses connections whose peer uid is not
+  the socket owner's. It can report status, trigger a pull or stop the
+  daemon; it cannot read or write data.
 - The database is **not encrypted at rest**. Anyone who can read the files as
   that user can read the data.
 

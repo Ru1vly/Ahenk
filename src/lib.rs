@@ -112,7 +112,7 @@ pub use logic::sync::{
 };
 
 // Sync manager for orchestrating P2P operations
-pub use logic::sync_manager::SyncManager;
+pub use logic::sync_manager::{SyncHandle, SyncManager, SyncStatus};
 
 // ============================================================================
 // Device Authorization
