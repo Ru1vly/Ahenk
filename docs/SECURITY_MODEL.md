@@ -73,7 +73,9 @@ in place of the intended one. Keep it on screen only while pairing.
   `trusted_devices` stops it from syncing, but there is no revocation
   message to other devices yet.
 - **At-rest encryption** (for example SQLCipher) is not implemented.
-- **The CLI cannot complete pairing over the network yet.** `device pair`
-  shows the challenge and `device authorize` builds the signed response, but
-  the response has to be carried to the authorizer by the app.
+- **Pairing over the network** (`PairingHost`, `pair_with_authorizer`,
+  `ahenk-cli device pair` / `authorize`): the new device dials the authorizer
+  by the peer id in the code, so Noise only connects it to the holder of the
+  key in the code. Anyone who sees the code within its 5 minutes can use it
+  first, so show it only to the device you are adding.
 - **Windows**: the CLI daemon mode is Unix only.

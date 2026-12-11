@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Pairing over the network: `PairingHost` (authorizer) and
+  `pair_with_authorizer` (new device) carry the signed pairing request over
+  a dedicated libp2p protocol, `/ahenk/pair/1.0.0`.
+- `ahenk-cli device pair` now waits for the new device, and
+  `ahenk-cli device authorize` completes pairing and saves the account in the
+  config. `authorize -` reads the code from standard input.
+
 ### Security
 - Sync now runs over a point-to-point request/response protocol instead of
   broadcasting every operation on a shared gossip topic. A device only talks

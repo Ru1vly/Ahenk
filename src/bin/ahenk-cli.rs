@@ -186,21 +186,30 @@ enum DeviceCommands {
     /// List user devices
     List,
 
-    /// Generate device pairing QR code
+    /// Show a pairing code and wait for a new device to use it
     Pair {
-        /// Device type
-        #[arg(short, long, default_value = "mobile")]
-        device_type: String,
+        /// Address to put in the pairing code (a multiaddr such as
+        /// /ip4/192.168.1.20/tcp/0); by default one of this machine's addresses
+        #[arg(long)]
+        address: Option<String>,
 
-        /// Device name
-        #[arg(short, long)]
-        name: Option<String>,
+        /// Seconds to wait for the new device
+        #[arg(long, default_value_t = 300)]
+        timeout: u64,
     },
 
-    /// Authorize a device with pairing code
+    /// Join an account by using a pairing code shown on another device
     Authorize {
-        /// Authorization code
+        /// The pairing code, or - to read it from standard input
         code: String,
+
+        /// Name for this device (default: the host name)
+        #[arg(short, long)]
+        name: Option<String>,
+
+        /// Device type (default: detected)
+        #[arg(short = 't', long)]
+        device_type: Option<String>,
     },
 
     /// Remove a device
@@ -301,10 +310,23 @@ async fn main() {
         },
         Commands::Device(device_cmd) => match device_cmd {
             DeviceCommands::List => commands::device::list(cli.json, &config).await,
-            DeviceCommands::Pair { device_type, name } => {
-                commands::device::pair(&device_type, name.as_deref(), &config).await
+            DeviceCommands::Pair { address, timeout } => {
+                commands::device::pair(address.as_deref(), timeout, &config).await
             }
-            DeviceCommands::Authorize { code } => commands::device::authorize(&code, &config).await,
+            DeviceCommands::Authorize {
+                code,
+                name,
+                device_type,
+            } => {
+                commands::device::authorize(
+                    &code,
+                    name.as_deref(),
+                    device_type.as_deref(),
+                    cli.config.as_deref(),
+                    &config,
+                )
+                .await
+            }
             DeviceCommands::Remove { device_id } => {
                 commands::device::remove(&device_id, &config).await
             }

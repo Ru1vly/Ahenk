@@ -11,6 +11,7 @@
 //! Should be migrated to `Result<T, AhenkError>` for better error categorization
 //! and consistent error handling across the crate.
 
+pub mod pairing;
 pub mod sync;
 pub mod sync_manager;
 
