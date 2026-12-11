@@ -35,17 +35,26 @@ pub const MAX_VERSION_VECTOR_LEN: usize = 10_000;
 /// Largest sync response accepted, in bytes.
 pub const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Network behavior combining mDNS, request/response sync, Relay, and DCUtR
-#[derive(NetworkBehaviour)]
-pub struct AhenkBehaviour {
-    /// mDNS for local network peer discovery (disabled when `enable_mdns` is false)
-    pub mdns: Toggle<mdns::tokio::Behaviour>,
-    /// Point-to-point sync protocol
-    pub sync: request_response::json::Behaviour<SyncMessage, SyncMessage>,
-    /// Relay client for NAT traversal (disabled when `enable_relay` is false)
-    pub relay_client: Toggle<relay::client::Behaviour>,
-    /// Direct Connection Upgrade through Relay (disabled with the relay)
-    pub dcutr: Toggle<dcutr::Behaviour>,
+pub use behaviour::{AhenkBehaviour, AhenkBehaviourEvent};
+
+mod behaviour {
+    // The derive matches on behaviours whose events are uninhabited (mDNS),
+    // which newer compilers report as unreachable code inside the macro output.
+    #![allow(unreachable_code)]
+    use super::*;
+
+    /// Network behavior combining mDNS, request/response sync, Relay, and DCUtR
+    #[derive(NetworkBehaviour)]
+    pub struct AhenkBehaviour {
+        /// mDNS for local network peer discovery (disabled when `enable_mdns` is false)
+        pub mdns: Toggle<mdns::tokio::Behaviour>,
+        /// Point-to-point sync protocol
+        pub sync: request_response::json::Behaviour<SyncMessage, SyncMessage>,
+        /// Relay client for NAT traversal (disabled when `enable_relay` is false)
+        pub relay_client: Toggle<relay::client::Behaviour>,
+        /// Direct Connection Upgrade through Relay (disabled with the relay)
+        pub dcutr: Toggle<dcutr::Behaviour>,
+    }
 }
 
 /// Configuration for P2P network

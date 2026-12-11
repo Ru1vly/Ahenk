@@ -3545,6 +3545,7 @@ version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
+ "cc",
  "pkg-config",
  "sqlite-wasm-rs",
  "vcpkg",
